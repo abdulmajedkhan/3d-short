@@ -1,0 +1,10 @@
+build/
+clips/
+final.mp4
+stills.png
+shots.txt
+voice.*
+music.wav
+sfx.wav
+__pycache__/
+.DS_Store
