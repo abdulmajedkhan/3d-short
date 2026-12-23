@@ -489,19 +489,21 @@ class Character:
             b.width, b.segments = .003, 2
 
     def bones(self):
-        b = mat('#F4EFE2', .5, .35)
+        cream = mat('#F4EFE2', .5, .35)
+        self.hurt = [cream.copy() for _ in range(3)]  # legs, spine, everything else: each can turn red
+        red_legs, red_spine, b = self.hurt
 
-        def bone(p, length, r, top=0):
+        def bone(p, length, r, top=0, b=b):
             tube([(top + r, r * .8, r * .8, 0), (top, r * 1.7, r * 1.5, 0), (top - r * 2, r, r, 0), (top - length / 2, r * .85, r * .85, 0),
                   (top - length + r * 2, r, r, 0), (top - length, r * 1.7, r * 1.5, 0), (top - length - r, r * .8, r * .8, 0)], b, p, n=10)
         for i in range(13):
-            ball((.027, .024, .014), b, self.spine, (0, .035, -.03 + i * .042))
+            ball((.027, .024, .014), red_spine, self.spine, (0, .035, -.03 + i * .042))
         for i in range(8):
             k = 1 - abs(i - 4) * .055
             torus(1, .062, b, self.spine, (0, -.004, .19 + i * .031), (rad(12), 0, 0)).scale = (.128 * k, .094 * k, .11)
         ball((.018, .008, .085), b, self.spine, (0, -.098, .31))
         for s in (-1, 1):
-            ball((.075, .05, .065), b, self.pelvis, (s * .062, .02, 0), (0, rad(s * 28), 0))
+            ball((.075, .05, .065), red_spine, self.pelvis, (s * .062, .02, 0), (0, rad(s * 28), 0))
             tube([(-.075, .009, .009, 0), (0, .009, .009, 0), (.075, .011, .011, 0)], b, self.spine, (s * .085, -.045, .435), 8).rotation_euler = (0, rad(90), 0)
         ball((.098, .108, .098), b, self.head, (0, .008, .195))
         tube([(.02, .035, .035, -.05), (.03, .055, .05, -.045), (.075, .07, .07, -.035), (.13, .075, .08, -.02)], b, self.head)
@@ -516,14 +518,14 @@ class Character:
                 bone(empty(L['elbow'], (q, 0, 0)), .21, .0085)
             for k in range(4):
                 bone(empty(L['wrist'], (0, -.03 + k * .02, 0)), .13, .0045)
-            bone(L['hip'], THIGH - .03, .0185)
-            ball((.024, .018, .026), b, L['knee'], (0, -.032, .01))
-            bone(empty(L['knee'], (0, -.006, -.01)), SHIN - .04, .0155)
-            bone(empty(L['knee'], (L['s'] * .026, .01, -.02)), SHIN - .06, .007)
+            bone(L['hip'], THIGH - .03, .0185, b=red_legs)
+            ball((.024, .018, .026), red_legs, L['knee'], (0, -.032, .01))
+            bone(empty(L['knee'], (0, -.006, -.01)), SHIN - .04, .0155, b=red_legs)
+            bone(empty(L['knee'], (L['s'] * .026, .01, -.02)), SHIN - .06, .007, b=red_legs)
             for k in range(4):
-                bone(empty(L['ankle'], ((k - 1.5) * .017, .01, -.05)), .15, .006)
+                bone(empty(L['ankle'], ((k - 1.5) * .017, .01, -.05)), .15, .006, b=red_legs)
                 L['ankle'].children[-1].rotation_euler = (rad(-82), 0, 0)
-            ball((.024, .038, .026), b, L['ankle'], (0, .03, -.052))
+            ball((.024, .038, .026), red_legs, L['ankle'], (0, .03, -.052))
 
     def set(self, k, t):
         p = k['pose']
@@ -560,6 +562,11 @@ class Character:
         self.root.location = k['at']
         self.root.rotation_euler = (rad(k['tilt']), 0, rad(k['turn']))
         self.root.scale = [k['scale']] * 3
+        if self.xray:
+            for m, amount in zip(self.hurt, k.get('hurt', (0, 0, 0))):
+                n = m.node_tree.nodes['Principled BSDF'].inputs
+                n['Base Color'].default_value = n['Emission Color'].default_value = lerp(rgba('#F4EFE2'), rgba('#FF1A12'), amount)
+                n['Emission Strength'].default_value = .35 + amount * 1.6
         if not self.xray:
             up, slant, eye, mw, mh, curve = MOODS[k.get('mood', 'neutral')]
             blink = .12 if (t % 2.7) > 2.6 else 1
@@ -590,7 +597,7 @@ def look_at_camera(o):
 
 
 class Prop:
-    """types: box, crate, wall, ball, car, tree, building, ring, arrow, text, burst"""
+    """types: box, crate, wall, ball, car, tree, building, ring, arrow, text, burst, elevator, shaft, sparks"""
 
     def __init__(self, spec):
         self.spec, self.kind = spec, spec['type']
@@ -664,6 +671,7 @@ class Prop:
             bold = '/System/Library/Fonts/Supplemental/Arial Bold.ttf'
             if os.path.exists(bold):
                 c.font = bpy.data.fonts.load(bold)
+            self.words = c
             add(c, r, turn=(rad(90), 0, 0), m=mat(col or '#FFFFFF', .4, .5))
         elif k == 'burst':  # explosion or splash: 'progress' goes 0 -> 1
             rnd = random.Random(spec.get('seed', 1))
@@ -672,9 +680,106 @@ class Prop:
             for _ in range(90):
                 d = Vector((rnd.gauss(0, 1), rnd.gauss(0, 1), abs(rnd.gauss(0, 1)) + .15)).normalized() * rnd.uniform(.35, 1)
                 c = rnd.choice(cols)
-                self.parts.append((ball(1, mat(c, .8, 0 if c == '#5B5350' else 1.4), r), d, rnd.uniform(.1, .24)))
+                self.parts.append((ball(1, mat(c, .8, 0 if c == '#5B5350' else spec.get('glow', 1.4)), r), d, rnd.uniform(.1, .24)))
+        elif k == 'elevator':
+            self.elevator(spec, r)
+        elif k == 'shaft':  # 'at' is the bottom; slide it up past a still elevator to make the elevator fall
+            wall, beam, rail = mat(col or '#7F93A8', .9), mat('#566879', .8), mat('#C5CED6', .3)
+            n, step = spec.get('floors', 15), 3.3
+            h = n * step
+            box((4.4, .1, h + 3), wall, r, (0, 1.4, h / 2 + 1.5), bevel=0)
+            for s in (-1, 1):
+                box((.1, 2.6, h + 3), wall, r, (s * 2.1, .2, h / 2 + 1.5), bevel=0)
+                box((.07, .12, h + 3), rail, r, (s * 1.22, .1, h / 2 + 1.5), bevel=0)
+                box((.22, .04, h + 3), rail, r, (s * 1.22, .2, h / 2 + 1.5), bevel=0)
+            for i in range(n):
+                z = i * step
+                box((4.3, .22, .3), beam, r, (0, 1.28, z), bevel=0)
+                box((3.6, .05, .1), mat('#FFE2A6', .4, 1.6), r, (0, 1.32, z + 1.65), bevel=0)
+                for s in (-1, 1):
+                    box((.3, .5, .1), beam, r, (s * 1.45, .3, z), bevel=0)
+                    Prop(dict(type='text', text=str(i + 1), size=.42, color='#FFFFFF')).root.parent = r
+                    r.children[-1].location = (s * 1.68, 1.2, z + .55)
+        elif k == 'sparks':  # 'progress' 0 = off, 1 = full
+            rnd = random.Random(spec.get('seed', 1))
+            self.parts = [(ball(1, mat(rnd.choice([col or '#FFC83D', '#FFF1B8']), .5, 4), r), Vector((rnd.gauss(0, .8), rnd.gauss(-.7, .5), rnd.uniform(.6, 2.6))), rnd.random(), rnd.uniform(1.6, 3)) for _ in range(130)]
         else:
             sys.exit(f'Unknown object type: {k}')
+
+    def elevator(self, spec, r):
+        """Cabin with a window in the back. Open at the front, or with doors ('doors': 0 shut .. 1 open in keys)."""
+        x, y, z = spec.get('size') or (2, 1.6, 2.4)
+        see = spec.get('xray')
+        skin = lambda c, *a: xray_mat() if see else mat(c, *a)
+        side, trim, floor = skin(spec.get('color', '#E9B872'), .55), skin(spec.get('trim', '#DDE3E8'), .25), skin('#4A5663', .7)
+        rnd, dent = random.Random(4), spec.get('dent', 0)
+
+        def panel(size, m, at, bevel=.015):
+            if not dent or min(size[0], size[2]) < .3 and size[1] < .3:
+                return box(size, m, r, at, bevel=bevel)
+            thin = min(range(3), key=lambda i: size[i])  # crumpled sheet: a grid pushed in and out
+            a, b = [i for i in range(3) if i != thin]
+            n, bumps, v = 26, [(rnd.random(), rnd.random(), rnd.uniform(.12, .4), rnd.uniform(-1, .3)) for _ in range(6)], []
+            for i in range(n + 1):
+                for j in range(n + 1):
+                    p = [0, 0, 0]
+                    p[a], p[b] = (i / n - .5) * size[a], (j / n - .5) * size[b]
+                    p[thin] = sum(h * dent * max(0, 1 - math.hypot(i / n - u, j / n - w) / q) ** 1.5 for u, w, q, h in bumps)
+                    v.append(p)
+            o = add(mesh(v, [(i * (n + 1) + j, (i + 1) * (n + 1) + j, (i + 1) * (n + 1) + j + 1, i * (n + 1) + j + 1) for i in range(n) for j in range(n)]), r, at, m=m)
+            o.modifiers.new('t', 'SOLIDIFY').thickness = max(.02, size[thin])
+            return o
+        thin = .06
+        panel((x, y, .1), floor, (0, 0, -.05))
+        no_shadow = [panel((x, y, .1), trim, (0, 0, z + .05))]
+        for s in (-1, 1):
+            no_shadow.append(panel((thin, y, z), side, (s * x / 2, 0, z / 2)))
+            box((.04, y * .8, .05), trim, r, (s * (x / 2 - .08), 0, .95))
+            box((thin + .03, .07, z), trim, r, (s * x / 2, -y / 2, z / 2))
+        w = x * .3  # back wall with a window
+        panel((x, thin, .95), side, (0, y / 2, .475))
+        panel((x, thin, z - 1.95), side, (0, y / 2, (z + 1.95) / 2))
+        for s in (-1, 1):
+            panel(((x - 2 * w) / 2, thin, 1), side, (s * (w + (x - 2 * w) / 4), y / 2, 1.45))
+            box((.04, .1, 1.04), trim, r, (s * w, y / 2, 1.45))
+        for h in (.95, 1.95):
+            box((2 * w, .1, .04), trim, r, (0, y / 2, h))
+        box((x * .9, .04, .05), trim, r, (0, y / 2 - .08, .85))
+        if not see:
+            box((x * .6, y * .5, .03), mat('#FFF6DC', .3, 2.2), r, (0, 0, z - .015))
+            box((.02, .2, .5), trim, r, (x / 2 - .04, -.4, 1.3))
+            for i in range(8):
+                ball((.012, .024, .024), mat('#FFB02E' if i == 5 else '#FFFFFF', .4, .8), r, (x / 2 - .055, -.45 + (i % 2) * .1, 1.13 + (i // 2) * .11))
+            lamp = bpy.data.lights.new('cabin', 'AREA')
+            lamp.energy, lamp.size, lamp.color = spec.get('light', 7), x * .7, (1, .93, .82)
+            add(lamp, r, (0, -.1, z - .06))
+        # roof beam and cables
+        box((x * 1.1, .2, .14), trim, r, (0, 0, z + .2))
+        steel = skin('#5C6670', .35)
+        broken = spec.get('cable', 'snapped') == 'snapped'
+        for i in range(4):
+            q = (i - 1.5) * .09
+            if broken:
+                a = rnd.uniform(-1, 1)
+                pts = [(q, 0, z + .2), (q, 0, z + .5), (q + a * .06, .02, z + .75), (q + a * .22, .05, z + .9 + i * .05), (q + a * .4, .05, z + .82 + i * .05)]
+            else:
+                pts = [(q, 0, z + .2), (q, 0, z + 60)]
+            sweep(pts, [(.018, .018)] * len(pts), steel, r, 8)
+        # brake shoes that close on the guide rails
+        self.shoes = []
+        for s in (-1, 1):
+            for h in (.12, z - .12):
+                box((.2, .34, .2), mat('#3A434C', .5) if not see else steel, r, (s * (x / 2 + .14), .32, h))
+                for f in (-1, 1):
+                    self.shoes.append((box((.12, .09, .3), mat('#E2382E', .5) if not see else steel, r, (0, 0, h)), s * 1.22, f))
+        self.doors = []
+        if spec.get('front') == 'doors':
+            for s in (-1, 1):
+                panel((x * .2, thin, z), trim, (s * x * .4, -y / 2, z / 2))
+                self.doors.append((panel((x * .3, .04, z - .3), skin(spec.get('door', '#B9C3CC'), .3), (0, -y / 2 + .06, (z - .3) / 2)), s, x * .15))
+            panel((x, thin, .3), trim, (0, -y / 2 - .01, z - .15))
+        for o in no_shadow:
+            o.visible_shadow = False
 
     def set(self, k, t):
         r = self.root
@@ -685,6 +790,18 @@ class Prop:
         if self.kind == 'ring':
             s *= 1 + .16 * math.sin(t * 12)
         r.scale = [max(s, .0001)] * 3
+        if self.kind == 'text' and '{}' in self.spec['text']:  # a counter: 'value' goes up or down between keys
+            self.words.body = self.spec['text'].replace('{}', str(round(k.get('value', 0))))
+        if self.kind == 'elevator':
+            for o, s, w in self.doors:
+                o.location.x = s * (w + k.get('doors', 0) * w * 1.85)
+            for o, side, f in self.shoes:
+                o.location.x, o.location.y = side, .1 + f * (.105 + .09 * (1 - k.get('brakes', 0)))
+        if self.kind == 'sparks':
+            for o, v, start, rate in self.parts:
+                a = (t * rate + start) % 1
+                o.location = v * a * .8 + Vector((0, 0, -1.6 * a * a))
+                o.scale = [max(.0001, .008 * (1 - a) * k.get('progress', 0))] * 2 + [max(.0001, .034 * (1 - a) * k.get('progress', 0))]
         if self.kind == 'burst':
             q = k.get('progress', 0)
             for o, d, size in self.parts:
@@ -744,8 +861,10 @@ def make_set(name):
             d = Vector((rnd.gauss(0, 1), rnd.gauss(0, 1), rnd.gauss(0, 1))).normalized() * 90
             ball(rnd.uniform(.05, .16), mat('#FFFFFF', .5, 3), at=d)
         ball(40, mat('#2C6FB8', .7), at=(0, 25, -52))
+    elif name == 'shaft':  # inside a building; add the 'shaft' prop for the walls
+        world('#33475C', '#6F8AA3', .42)
     else:
-        sys.exit(f'Unknown set: {name} (studio, street, field, space)')
+        sys.exit(f'Unknown set: {name} (studio, street, field, space, shaft)')
 
 
 # ---------------------------------------------------------------- keyframe player
@@ -807,16 +926,24 @@ for spec in shot.get('objects', []):
         spec = {**find_character(spec.get('who')), **spec}
     o = Character(spec) if person else Prop(spec)
     base = dict(t=0, at=[0, 0, 0], turn=0, tilt=0, scale=1, **(dict(pose='stand') if person else dict(progress=0)))
-    base.update({k: spec[k] for k in ('at', 'turn', 'tilt', 'scale', 'pose', 'mood', 'do', 'speed') if k in spec})
+    base.update({k: spec[k] for k in ('at', 'turn', 'tilt', 'scale', 'pose', 'mood', 'do', 'speed', 'hurt', 'value', 'progress', 'doors', 'brakes') if k in spec})
     base.setdefault('hands', spec.get('hands', .28)) if person else None
     things.append((o, prepare(spec.get('keys', [{'t': 0}]), base), spec))
     names[spec.get('name', spec.get('who', ''))] = o
 cam_keys = prepare(shot.get('camera', [{}]), dict(t=0, at=[0, -5, 1.4], look=[0, 0, 1], lens=35, shake=0))
 
 
+# Shadows of single hairs take two thirds of the render time and only show in close-ups (the head itself still casts one)
+nearest = min((Vector(k['at']) - Vector(k['look'])).length * 35 / k['lens'] for k in cam_keys)
+hair_shadows = shot.get('hair_shadows', nearest < 2.2)
+for o in bpy.data.objects:
+    if o.type == 'CURVES':
+        o.visible_shadow = hair_shadows
+
+
 def show(t):
     for o, keys, spec in things:
-        k = at_time(keys, t, ('at', 'turn', 'tilt', 'scale', 'pose', 'progress', 'hands'))
+        k = at_time(keys, t, ('at', 'turn', 'tilt', 'scale', 'pose', 'progress', 'hands', 'hurt', 'doors', 'brakes', 'value'))
         if 'on' in spec:  # e.g. "hero.knee_l": stick to a joint; 'at' becomes an offset
             who, joint = spec['on'].split('.')
             bpy.context.view_layer.update()

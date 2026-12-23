@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clips + voice -> captioned vertical short. See SKILL.md, step 6.
 python3 make_short.py <project folder> [--keep-cues]"""
-import glob, json, os, shutil, subprocess, sys
+import difflib, glob, json, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BLENDER = os.environ.get('BLENDER') or shutil.which('blender') or '/Applications/Blender.app/Contents/MacOS/Blender'
@@ -23,15 +23,33 @@ def length(path):
     return float(run('ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path))
 
 
-def make_cues(voice, build):
+def use_script(heard, script):
+    """Keep whisper's timing but show the words of the script: right spelling, and captions end where sentences end."""
+    plain = lambda w: re.sub(r'\W', '', w.lower())
+    words, out = script.split(), []
+    match = difflib.SequenceMatcher(None, [plain(h[0]) for h in heard], [plain(w) for w in words], autojunk=False)
+    if match.ratio() < .5:
+        print('WARNING: script.txt does not match the voice; captions use what was heard')
+        return heard
+    for kind, a, b, c, d in match.get_opcodes():
+        if kind == 'equal':
+            out += [(w, h[1], h[2]) for w, h in zip(words[c:d], heard[a:b])]
+        elif d > c:  # "seventy" heard as "70": share the time between the words
+            start = heard[a][1] if b > a else heard[a - 1][2] if a else 0
+            end = heard[b - 1][2] if b > a else heard[a][1] if a < len(heard) else start + .3 * (d - c)
+            step = (end - start) / (d - c)
+            out += [(w, start + i * step, start + (i + 1) * step) for i, w in enumerate(words[c:d])]
+    return out
+
+
+def make_cues(voice, build, script=None):
     """Group whisper's word timings into captions of 1-3 words."""
     ff('-i', voice, '-ar', 16000, '-ac', 1, f'{build}/voice16k.wav')
     run('whisper-cli', '-m', MODEL, '-f', f'{build}/voice16k.wav', '-l', 'auto', '-ml', 1, '-sow', '-oj', '-of', f'{build}/words')
+    heard = [(s['text'].strip(), s['offsets']['from'] / 1000, s['offsets']['to'] / 1000) for s in json.load(open(f'{build}/words.json'))['transcription']]
+    heard = [h for h in heard if h[0] and h[0][0] not in '[(']
     cues = []
-    for s in json.load(open(f'{build}/words.json'))['transcription']:
-        w, a, b = s['text'].strip(), s['offsets']['from'] / 1000, s['offsets']['to'] / 1000
-        if not w or w[0] in '[(':
-            continue
+    for w, a, b in use_script(heard, script) if script else heard:
         c = cues[-1] if cues else None
         if (c and len(c['text'].split()) < 3 and len(c['text']) + len(w) < 18
                 and c['text'][-1] not in '.,?!:;' and a - c['end'] < .35):
@@ -77,7 +95,7 @@ def main():
             f.write(f"file 'shot{i:02d}.mp4'\n")
 
     if '--keep-cues' not in sys.argv:
-        make_cues(voice, B)
+        make_cues(voice, B, open(f'{P}/script.txt').read() if os.path.exists(f'{P}/script.txt') else None)
     cues = json.load(open(f'{B}/cues.json'))
     shutil.rmtree(f'{B}/cap', ignore_errors=True)
     run(BLENDER, '-b', '--factory-startup', '--python-exit-code', 1, '-P', f'{HERE}/captions.py', '--', f'{B}/cues.json', f'{B}/cap')

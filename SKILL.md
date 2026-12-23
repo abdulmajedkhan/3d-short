@@ -69,6 +69,10 @@ props, sets, x-ray skeleton, camera and animation.
     python3 ~/.claude/skills/3d-short/scripts/animate.py <project folder>            # all clips + shots.txt
     python3 ~/.claude/skills/3d-short/scripts/animate.py <project folder> --shots 2  # redo one shot
 
+Order that saves time: `--stills`, fix, `--draft` for motion, user's yes, then full size. Look at one full-size still
+before the draft: washed-out skin or cut-off text does not show in the small pictures. Realistic characters take
+several seconds per frame, so run long renders in the background and tell the user how long they take.
+
 Read `reference/story-format.md` before writing a story, and start from `examples/knees/story.json`.
 Record the voice first and set each shot's `seconds` from it. If something is missing (a prop, a
 pose, a set), add it to `scripts/kit.py` as a reusable type, not as one-off code, so the kit grows.
@@ -91,12 +95,15 @@ making or fixing an avatar, and `docs/how-it-works.md` before changing the code.
 ## 5. Voice
 Fast, flat, matter-of-fact narrator. ElevenLabs `creative_generate_speech`, or the user's own
 recording. `say -o voice.aiff` is good enough for timing tests only.
+Credits: finish the whole video with the free voice first. Then tell the user the character count and cost, get a
+yes, and generate the voice once, in one take. Never generate it again without asking.
 
 ## 6. Assemble
 Project folder:
 
     clips/        one mp4 per shot
     voice.mp3     (or .wav / .aiff / .m4a)
+    script.txt    the exact spoken words; captions use them, whisper only gives the timing
     music.wav     optional, ducked under the voice
     sfx.wav       optional, full-length effects track
     shots.txt     one line per shot: <file> <start-in-clip> <seconds>

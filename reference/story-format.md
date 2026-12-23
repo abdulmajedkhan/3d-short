@@ -17,7 +17,7 @@ Characters face the camera; `turn: 90` faces them right, `-90` left.
 }
 ```
 
-**Sets:** `studio` (plain blue, for x-rays), `street`, `field`, `space`
+**Sets:** `studio` (plain blue, for x-rays), `street`, `field`, `space`, `shaft` (inside a building; add the `shaft` prop for walls)
 
 ## Keys
 `keys` is a list of moments. Each one keeps everything from the key before it, so only write what changes.
@@ -40,7 +40,7 @@ An object without `keys` can carry `at`, `turn`, `tilt`, `scale`, `pose`, `mood`
 - `mood`: neutral, happy, scared, pain, angry, curious
 - `do`: `walk` or `run`, a leg cycle on the spot; also move `at`, about 1.2 m/s walking and 3 m/s
   running. Set `"do": null` in a later key to stop.
-- `xray: true`: see-through body with a skeleton
+- `xray: true`: see-through body with a skeleton. `hurt: [legs, spine, rest]` in keys, each 0 to 1, turns those bones red
 - `colors`: top, trousers, shoes, sole, skin, hair, lips
 - Looks: `hair`: curly (default), swept, none · `beard: true` · `brows: "thick"` · `eyelids: true` ·
   `nose: "broad"` · `jaw: "broad"` · `build: "sturdy"`
@@ -72,12 +72,33 @@ Making one from a photo: [docs/avatar.md](../docs/avatar.md).
 | `building` | `size: [x, y, z]`, `color` |
 | `ring` | pulsing impact mark, always faces the camera: `size`, `color` |
 | `arrow` | points down at `at`: `color`, `scale` |
-| `text` | floating 3D text: `text`, `size`, `color` |
-| `burst` | explosion or splash: `size`, `color`, keys with `progress` 0 to 1 |
+| `text` | floating 3D text: `text`, `size`, `color`. `{}` in the text becomes a counter: `"text": "{} MPH"`, keys with `value` |
+| `burst` | explosion or splash: `size`, `color`, keys with `progress` 0 to 1. For dust use a grey `color` and `glow: 0` |
+| `elevator` | cabin with a back window, open at the front: `color`, `trim`, `light`, `xray`, `dent` (0.1 = crumpled), `cable`: snapped (default) or whole. `front: "doors"` adds doors, keys with `doors` 0 to 1. Keys with `brakes` 0 to 1 close the brake shoes |
+| `shaft` | elevator shaft with rails, lights and floor numbers: `floors`, `color`. `at` is the bottom floor |
+| `sparks` | stream of sparks: `color`, keys with `progress` 0 to 1 |
+
+**Make something fall without moving the camera:** keep the elevator and the character still and slide the shaft up.
+For a real fall use height = 4.9 x seconds x seconds: 15 floors (50 m) take 3.2 s and end at 70 mph.
+
+```json
+{"seconds": 3.2, "set": "shaft",
+ "camera": [{"t": 0, "at": [0.5, -4.6, 0.6], "look": [0, 0, 1.7], "lens": 24, "shake": 0.4}],
+ "objects": [
+   {"type": "shaft", "floors": 25, "keys": [{"t": 0, "at": [0, 0, -50]}, {"t": 3.2, "at": [0, 0, 0], "ease": "fall"}]},
+   {"type": "elevator"},
+   {"type": "character", "who": "hero", "at": [0, 0.1, 0.1], "pose": "fall", "mood": "scared"},
+   {"type": "text", "text": "{} MPH", "size": 0.5, "color": "#FFD23D", "at": [0, -0.9, 2.9],
+    "keys": [{"t": 0, "value": 0}, {"t": 3.2, "value": 70, "ease": "linear"}]}
+ ]}
+```
 
 Attach a prop to a body part with `"on": "<name or who>.<joint>"`. Joints: head, chest, spine, hips and
 shoulder, elbow, wrist, hip, knee, ankle with `_l` or `_r`. The character must come first in `objects`.
 
 ## Camera
 Keys with `at`, `look` (the point it looks at), `lens` (20 wide, 35 normal, 60 close) and `shake` (0 to 1).
+`"hair_shadows": true` on a shot forces shadows of single hairs; by default only close-ups have them, because they take
+two thirds of the render time.
+
 Low and wide feels dramatic. Leave the lower fifth of the frame free for captions.
