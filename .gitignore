@@ -8,3 +8,11 @@ music.wav
 sfx.wav
 __pycache__/
 .DS_Store
+# real people: never commit
+face-scan.json
+face.jpg
+face.jpeg
+face.png
+face.heic
+avatar.png
+character.json

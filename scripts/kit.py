@@ -6,6 +6,38 @@ from mathutils import Vector
 
 STORY, SHOT, OUT, PERCENT, SAMPLES, FRAMES = sys.argv[sys.argv.index('--') + 1:][:6]
 story = json.load(open(STORY))
+LIBRARY = os.path.expanduser(os.environ.get('SHORT_CHARACTERS', '~/3d-characters'))
+
+
+def find_character(who):
+    """A character described in the story, or a saved one: <library>/<name>/character.json. The story can override parts of it."""
+    here = story.get('characters', {}).get(who, {})
+    home = os.path.dirname(os.path.abspath(STORY))
+    saved = {}
+    name = here.get('saved', who) or ''
+    path = os.path.join(LIBRARY, name, 'character.json')
+    if name and os.path.basename(name) == name and os.path.exists(path):
+        saved = json.load(open(path))
+        outfit = here.get('outfit')
+        if outfit:
+            if outfit not in saved.get('outfits', {}):
+                sys.exit(f'{name} has no outfit "{outfit}"')
+            wear = saved['outfits'][outfit]
+            saved = {**saved, **wear, 'colors': {**saved.get('colors', {}), **wear.get('colors', {})}}
+        if saved.get('face', {}).get('scan'):
+            saved['face']['scan'] = os.path.join(os.path.dirname(path), saved['face']['scan'])
+    elif 'saved' in here or (who and not here and who != 'hero'):
+        sys.exit(f'Unknown character: {name}. Add it to "characters" or save it in {LIBRARY}')
+    out = {**saved, **here}
+    out.pop('saved', None)
+    for part in ('colors', 'face'):
+        if saved.get(part) or here.get(part):
+            out[part] = {**saved.get(part, {}), **here.get(part, {})}
+    if here.get('face', {}).get('scan'):
+        out['face']['scan'] = os.path.join(home, here['face']['scan'])
+    return out
+
+
 shot = story['shots'][int(SHOT)]
 FPS = 30
 S = bpy.context.scene
@@ -131,6 +163,31 @@ def torus(R, r, m, parent=None, at=(0, 0, 0), turn=(0, 0, 0)):
     return add(mesh(v, f), parent, at, turn, m)
 
 
+def sweep(points, radii, m, parent, n=10):
+    """Tapered tube along a path; radii = [(across, thick), ...]. Used for hair locks, brows, moustache."""
+    pts, v = [Vector(p) for p in points], []
+    for i, p in enumerate(pts):
+        d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+        out = Vector((p.x, p.y, p.z - .13))  # away from the middle of the head
+        out = (out - d * out.dot(d)).normalized()
+        side = d.cross(out)
+        a, b = radii[i]
+        v += [p + side * a * math.cos(6.28318 * k / n) + out * b * math.sin(6.28318 * k / n) for k in range(n)]
+    f = [(j * n + k, j * n + (k + 1) % n, (j + 1) * n + (k + 1) % n, (j + 1) * n + k) for j in range(len(pts) - 1) for k in range(n)]
+    f += [tuple(reversed(range(n))), tuple(range((len(pts) - 1) * n, len(pts) * n))]
+    o = add(mesh(v, f), parent, m=m)
+    o.modifiers.new('s', 'SUBSURF').render_levels = 2
+    return o
+
+
+def curve(table, x):
+    """Read a value from [(x, y), ...] with straight lines between."""
+    for (a, p), (b, q) in zip(table, table[1:]):
+        if x <= b:
+            return p + (q - p) * max(0, (x - a) / (b - a))
+    return table[-1][1]
+
+
 # ---------------------------------------------------------------- character
 # Angles in degrees. arm = [forward, out to the side, elbow bend]; leg = [forward, side, knee bend].
 POSES = {
@@ -148,7 +205,7 @@ POSES = {
     'lie':      dict(lean=0, nod=0, look=0, arm_l=[0, 40, 8], arm_r=[0, 40, 8], leg_l=[0, 8, 0], leg_r=[0, 8, 0]),
 }
 # brow height, brow slant, eye openness, mouth width, mouth height, mouth curve (-1 sad .. 1 happy)
-MOODS = {'neutral': (0, 0, 1, .034, .004, .2), 'happy': (.008, -4, .95, .046, .006, 1), 'scared': (.018, -16, 1.25, .034, .036, 0),
+MOODS = {'neutral': (0, 0, 1, .034, .004, .2), 'happy': (.006, 0, .92, .046, .0045, 1), 'scared': (.018, -16, 1.25, .034, .036, 0),
          'pain': (-.012, 20, .35, .044, .010, -1), 'angry': (-.012, 22, .8, .038, .005, -1), 'curious': (.014, 0, 1.1, .03, .008, 0)}
 THIGH, SHIN, ANKLE = .43, .42, .09
 
@@ -158,34 +215,67 @@ class Character:
         c = dict(top='#F4B41A', trousers='#3D6493', shoes='#F2F2F2', skin='#D9A27C', hair='#2B1B14')
         c.update(spec.get('colors', {}))
         self.xray = spec.get('xray', False)
+        self.o = spec
+        wide = 1.1 if spec.get('build') == 'sturdy' else 1
         x = xray_mat(spec.get('xray_color', '#27B4FF'))
         top, leg, shoe, skin, hair = (x,) * 5 if self.xray else (mat(c['top'], .8), mat(c['trousers'], .85), mat(c['shoes'], .5), mat(c['skin'], .5), mat(c['hair'], .7))
         self.root = empty()
         self.pelvis = empty(self.root)
         self.spine = empty(self.pelvis, (0, 0, .04))
         self.j = {'hips': self.pelvis, 'spine': empty(self.spine, (0, 0, .25)), 'chest': empty(self.spine, (0, -.02, .38))}
+        R = spec.get('head') == 'real' and not self.xray  # one-piece body, see realbody.py
+        if R:
+            wide = 1.04
+        self.THIGH, self.SHIN = THIGH, SHIN
         # body
-        tube([(-.13, .06, .06, 0), (-.10, .135, .105, 0), (0, .165, .118, 0), (.07, .158, .112, 0), (.10, .10, .08, 0)], leg, self.pelvis)
-        tube([(-.05, .12, .09, 0), (-.045, .172, .128, 0), (.03, .176, .132, 0), (.18, .168, .125, -.004), (.34, .192, .13, -.004), (.43, .182, .115, 0),
-              (.485, .12, .088, .005), (.51, .055, .05, .005)], top, self.spine)
-        self.neck = empty(self.spine, (0, .005, .49))
-        tube([(-.05, .058, .058, 0), (.10, .052, .052, 0), (.13, .03, .03, 0)], skin, self.neck)
-        if not self.xray:  # hood, pocket, drawstrings
+        if not R:
+            tube([(-.13, .06, .06, 0), (-.10, .135, .105, 0), (0, .165, .118, 0), (.07, .158, .112, 0), (.10, .10, .08, 0)], leg, self.pelvis)
+            tube([(-.05, .12, .09, 0), (-.045, .172, .128, 0), (.03, .176, .132, 0), (.18, .168, .125, -.004), (.34, .192, .13, -.004), (.43, .182, .115, 0),
+              (.485, .12, .088, .005), (.51, .055, .05, .005)], top, self.spine).scale = (wide, (wide + 1) / 2, 1)
+        self.neck = empty(self.spine, (0, .005, .50 if R else .49))
+        throat = tube([(-.05, .058, .058, 0), (.10, .052, .052, 0), (.13, .03, .03, 0)], skin, self.neck)
+        throat.scale = (1 + (wide - 1) * 2,) * 2 + (1,)
+        style = spec.get('top', 'hoodie')
+        if R:
+            pass
+        elif not self.xray and style != 'hoodie':
+            self.shirt(style, c, top, skin, (wide + 1) / 2)
+        elif not self.xray:  # hood, pocket, drawstrings
             h = torus(.095, .036, top, self.spine, (0, .035, .487), (rad(-24), 0, 0))
             h.scale = (1.08, 1.05, 1.1)
             box((.2, .03, .1), top, self.spine, (0, -.122, .07), bevel=.014)
             for s in (-1, 1):
                 tube([(0, .005, .005, 0), (-.05, .005, .005, 0), (-.1, .006, .006, 0)], mat('#FFFFFF'), self.spine, (s * .04, -.128, .42), 8)
         # head
-        self.head = empty(self.neck, (0, 0, .08))
+        self.head = empty(self.neck, (0, -.004 if R else 0, .052 if R else .08))
         self.head.scale = (1.14,) * 3
         self.j['head'] = empty(self.head, (0, 0, .15))
-        tube([(-.005, .03, .03, -.035), (.005, .062, .06, -.03), (.05, .098, .098, -.018), (.11, .118, .118, -.004), (.17, .124, .13, 0), (.23, .116, .124, .004),
-              (.28, .082, .09, .006), (.30, .03, .034, .006)], skin, self.head, n=20)
+        jaw = .011 if spec.get('jaw') == 'broad' else 0
+        self.skull = [(-.005, .03 + jaw, .03, -.035), (.005, .062 + jaw, .06, -.03), (.05, .098 + jaw, .098, -.018), (.11, .118 + jaw * .4, .118, -.004), (.17, .124, .13, 0),
+                      (.23, .116, .124, .004), (.28, .082, .09, .006), (.30, .03, .034, .006)]
+        self.real = None
         self.face = []
-        if not self.xray:
+        if spec.get('head') == 'real' and not self.xray:  # measured face with hair strands, see realhead.py
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from realhead import RealHead
+            seat = empty(self.head, (0, -.012, .112))
+            seat.scale = (1.0,) * 3
+            look = {k: c[k] for k in ('skin', 'hair', 'lips') if k in spec.get('colors', {})}
+            self.real = RealHead(seat, {**look, **spec.get('face', {})})
+            c['skin'] = self.real.f['skin']  # hands and neck match the face
+            skin = mat(c['skin'], .5)
+            throat.data.materials[0] = skin
+        else:
+            tube(self.skull, skin, self.head, n=20)
+        if not self.xray and not self.real:
             white, dark, iris = mat('#FFFFFF', .25), mat('#0C0C10', .2), mat('#4A2C17', .25)
-            ball((.017, .024, .02), skin, self.head, (0, -.124, .105))
+            if spec.get('nose') == 'broad':
+                ball((.0195, .027, .019), skin, self.head, (0, -.127, .101))
+                ball((.012, .02, .04), skin, self.head, (0, -.119, .128), (rad(-14), 0, 0))
+                for s in (-1, 1):
+                    ball((.0125, .015, .0125), skin, self.head, (s * .0175, -.119, .096))
+            else:
+                ball((.017, .024, .02), skin, self.head, (0, -.124, .105))
             for s in (-1, 1):
                 ball((.016, .028, .036), skin, self.head, (s * .122, .004, .125))
                 e = empty(self.head, (s * .046, -.104, .145))
@@ -193,11 +283,25 @@ class Character:
                 ball((.0135, .008, .0145), iris, e, (0, -.0145, 0))
                 ball((.007, .005, .0075), dark, e, (0, -.0205, 0))
                 ball((.0028, .002, .0028), mat('#FFFFFF', .2, 2), e, (.004, -.0255, .005))
-                b = box((.05, .014, .011), hair, self.head, (s * .047, -.121, .186), bevel=.005)
+                if spec.get('eyelids'):
+                    ball((.0305, .021, .0125), skin, self.head, (s * .046, -.1035, .1655))
+                if spec.get('brows') == 'thick':
+                    b = empty(self.head, (s * .047, -.121, .186))
+                    sweep([(-s * .031, -.001, -.011), (-s * .012, -.004, -.007), (s * .012, -.002, -.002), (s * .036, .014, -.010)],
+                              [(.008, .005), (.0098, .0065), (.0085, .006), (.003, .003)], hair, b)
+                else:
+                    b = box((.05, .014, .011), hair, self.head, (s * .047, -.121, .186), bevel=.005)
                 self.face.append((s, e, b))
-            self.mouth = [ball(1, mat('#5A1F1C', .6), self.head) for _ in range(9)]  # a row of dots that can curve
+            lip = mat(c.get('lips', '#5A1F1C'), .6)
+            self.mouth = add(mesh([(0, 0, 0)] * 104, [(j * 8 + k, j * 8 + (k + 1) % 8, (j + 1) * 8 + (k + 1) % 8, (j + 1) * 8 + k) for j in range(12) for k in range(8)]), self.head, m=lip)
+            self.mouth_open = ball(1, lip, self.head, (0, -.116, .05))
+            self.hole = ball(1, mat('#3A1013', .7), self.head, (0, -.1195, .05))
+            if spec.get('beard'):
+                self.beard(hair)
+            if spec.get('hair') == 'swept':
+                self.swept(hair)
             rnd = random.Random(4)
-            for i in range(150):  # curls over the crown and back
+            for i in range(150 if spec.get('hair', 'curly') == 'curly' else 0):  # curls over the crown and back
                 a, z = i * 2.39996, 1 - (i + .5) / 150 * 1.25
                 r = math.sqrt(max(0, 1 - z * z))
                 p = Vector((r * math.cos(a) * .124, r * math.sin(a) * .13 + .012, z * .125 + .185))
@@ -207,31 +311,163 @@ class Character:
         # limbs
         self.limbs = {}
         for side, s in (('l', 1), ('r', -1)):
-            sh = empty(self.spine, (s * .178, 0, .405))
+            sh = empty(self.spine, (s * .178, .004, .384) if R else (s * .178 * wide, 0, .405))
             sh.rotation_mode = 'YXZ'  # sideways first, then forward: raised arms stay beside the head
-            limb(.27, .066, .053, top, sh)
-            el = empty(sh, (0, 0, -.27))
-            limb(.21, .053, .043, top, el)
-            wr = empty(el, (0, 0, -.235))
-            wr.scale = (1.2,) * 3
-            tube([(.02, .024, .024, 0), (-.02, .022, .036, 0), (-.06, .02, .043, 0), (-.085, .018, .04, 0), (-.095, .01, .02, 0)], skin, wr, n=12)
-            for k in range(4):
+            up, fore = (.292, .250) if R else (.27, .235)
+            if not R:
+                limb(.27, .066, .053, top, sh)
+            el = empty(sh, (0, 0, -up))
+            if R:
+                pass
+            elif spec.get('sleeves') == 'rolled' and not self.xray:
+                limb(.21, .046, .031, skin, el)
+                tube([(.03, .05, .05, 0), (0, .056, .056, 0), (-.05, .057, .057, 0)], top, el)
+                tube([(-.035, .05, .05, 0), (-.036, .063, .063, 0), (-.05, .065, .065, 0), (-.085, .063, .063, 0), (-.098, .061, .061, 0), (-.099, .045, .045, 0)], top, el)
+            else:
+                limb(.21, .053, .043, top, el)
+            wr = empty(el, (0, 0, -fore))
+            wr.scale = (1 if R else 1.2,) * 3
+            if not R:
+                tube([(.02, .024, .024, 0), (-.02, .022, .036, 0), (-.06, .02, .043, 0), (-.085, .018, .04, 0), (-.095, .01, .02, 0)], skin, wr, n=12)
+            for k in range(0 if R else 4):
                 tube([(.01, .010, .010, 0), (-.03, .0105, .0105, 0), (-.058 + abs(k - 1.4) * .007, .009, .009, 0), (-.066 + abs(k - 1.4) * .007, .004, .004, 0)], skin, wr, (0, -.031 + k * .0205, -.085), 8)
-            t = tube([(.01, .012, .012, 0), (-.03, .012, .012, 0), (-.055, .010, .010, 0), (-.062, .004, .004, 0)], skin, wr, (0, -.034, -.03), 8)
-            t.rotation_euler = (rad(-38), 0, 0)
+            t = None if R else tube([(.01, .012, .012, 0), (-.03, .012, .012, 0), (-.055, .010, .010, 0), (-.062, .004, .004, 0)], skin, wr, (0, -.034, -.03), 8)
+            if t:
+                t.rotation_euler = (rad(-38), 0, 0)
             hp = empty(self.pelvis, (s * .088, 0, -.02))
-            limb(THIGH, .088, .066, leg, hp)
+            if not R:
+                limb(THIGH, .088, .066, leg, hp)
             kn = empty(hp, (0, 0, -THIGH))
-            limb(SHIN - .04, .066, .054, leg, kn)
+            if not R:
+                limb(SHIN - .04, .066, .054, leg, kn)
             an = empty(kn, (0, 0, -SHIN))
-            tube([(-ANKLE + .005, .045, .125, -.055), (-ANKLE + .03, .052, .135, -.055), (-.035, .048, .112, -.04), (0, .045, .07, -.008), (.03, .036, .042, .006)], shoe, an)
-            if not self.xray:
-                box((.1, .275, .025), mat('#D9D9DE', .6), an, (0, -.055, -ANKLE + .0125), bevel=.012)
+            if not R:
+                tube([(-ANKLE + .005, .045, .125, -.055), (-ANKLE + .03, .052, .135, -.055), (-.035, .048, .112, -.04), (0, .045, .07, -.008), (.03, .036, .042, .006)], shoe, an)
+            if not self.xray and not R:
+                box((.1, .275, .025), mat(c.get('sole', '#D9D9DE'), .6), an, (0, -.055, -ANKLE + .0125), bevel=.012)
             self.limbs[side] = dict(s=s, shoulder=sh, elbow=el, wrist=wr, hip=hp, knee=kn, ankle=an)
             for n in ('shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle'):
                 self.j[f'{n}_{side}'] = self.limbs[side][n]
         if self.xray:
             self.bones()
+        self.body = None
+        if R:
+            from realbody import RealBody
+            self.body = RealBody(self, spec, c, empty)
+            if style != 'hoodie':
+                self.shirt(style, c, top, skin, 1)
+
+    def on_head(self, a, z, out=0, base=None):
+        """Point on the head: a = degrees from the face, + is the character's left."""
+        rings = base or self.skull
+        rx, ry, y = (curve([(q[0], q[i]) for q in rings], z) for i in (1, 2, 3))
+        return Vector(((rx + out) * math.sin(rad(a)), y - (ry + out) * math.cos(rad(a)), z))
+
+    def patch(self, a0, a1, low, high, thick, m, na=36, nz=10, base=None):
+        """Shell that sits on the head between two edge curves, thinning out at its borders."""
+        v = []
+        for i in range(na + 1):
+            a = a0 + (a1 - a0) * i / na
+            for j in range(nz + 1):
+                k, c = j / nz, min(abs(a), 360 - abs(a))
+                lo, hi = curve(low, c), curve(high, c)
+                z = lo + (hi - lo) * k
+                edge = min(1, 5 * k + .25, 5 * (1 - k)) * min(1, 6 * i / na + .1, 6 * (1 - i / na) + .1)
+                v.append(self.on_head(a, z, -.004 + (curve(thick, c) + .004) * math.sin(edge * math.pi / 2), base))
+        w = nz + 1
+        f = [(i * w + j, (i + 1) * w + j, (i + 1) * w + j + 1, i * w + j + 1) for i in range(na) for j in range(nz)]
+        o = add(mesh(v, f), self.head, m=m)
+        o.modifiers.new('s', 'SUBSURF').render_levels = 2
+        return o
+
+    def beard(self, m):
+        full = [(-.034, .05, .05, -.042), (-.02, .078, .076, -.034), (.005, .094, .092, -.026)] + self.skull[2:]
+        low = [(0, -.033), (45, -.03), (70, .0), (85, .035), (100, .075)]
+        high = [(0, .034), (13, .034), (21, .046), (30, .064), (50, .076), (70, .106), (84, .15), (100, .15)]
+        self.patch(-92, 92, low, high, [(0, .016), (30, .015), (60, .010), (92, .005)], m, 48, 12, full)
+        ball((.056, .056, .016), m, self.head, (0, -.044, -.024))  # closes it under the chin
+        ball((.012, .008, .013), m, self.head, self.on_head(0, .031, .006))
+        for s in (-1, 1):
+            sweep([self.on_head(s * a, z, .005) for a, z in ((-1, .0735), (9, .0745), (18, .067), (26, .051), (29, .032))],
+                  [(.0075, .008), (.0095, .0095), (.0095, .009), (.008, .008), (.008, .006)], m, self.head)
+
+    def swept(self, m):
+        low = [(50, .205), (60, .165), (66, .135), (78, .135), (84, .17), (104, .17), (118, .10), (150, .035), (180, .03)]
+        self.patch(52, 308, low, [(52, .255), (180, .275)], [(52, .008), (90, .015), (130, .02), (180, .022)], m, 60)  # short sides and back
+        self.patch(-62, 62, [(0, .236), (35, .232), (52, .208), (62, .18)], [(0, .287), (62, .27)], [(0, .014), (62, .012)], m, 24)  # hairline
+        ball((.121, .124, .096), m, self.head, (0, .02, .222))
+        rnd = random.Random(5)
+        for layer, rows in ((0, 9), (1, 7)):  # locks combed over from the character's right to the left
+            for i in range(rows):
+                y = -.112 + i * .024 + layer * .012
+                fit = math.sqrt(max(.12, 1 - ((y - .014) / .165) ** 2))
+                lift = (.034 + layer * .006) * max(0, 1 - i / 6.5)
+                a0, a1 = -60 - i * 3 + rnd.uniform(-5, 5), (62 if layer == 0 else 44) + i * 3 + rnd.uniform(-9, 9)
+                pts, rr = [], []
+                for k in range(9):
+                    q = k / 8
+                    a = rad(a0 + (a1 - a0) * q)
+                    h = lift * math.sin(math.pi * min(1, q * .8 + .14)) + .006 * math.sin(q * 8 + i * 1.7 + layer) + layer * .006
+                    pts.append(((.124 * fit + .012 + h * .5) * math.sin(a), y + .03 * q - .016 * math.sin(math.pi * q) * (i < 4), .178 + (.128 * fit + .012 + h) * math.cos(a)))
+                    w = .025 * math.sin(math.pi * (.16 + .8 * q)) ** .7
+                    rr.append((w * rnd.uniform(.92, 1.12), w * .7))
+                sweep(pts, rr, m, self.head)
+        for i in range(12):  # quiff: rises from the hairline and falls to the character's left
+            a = -54 + i * 9.6
+            z = .238 - .032 * (abs(a) / 54) ** 2
+            p0, tip = self.on_head(a, z, .004), rnd.uniform(-.006, .008)
+            up = .034 + .016 * math.cos(rad(a * 1.2 + 20))
+            near = 1 - max(0, a) / 75  # locks that start on the left have less far to fall
+            pts = [p0 + Vector((q[0] * near, q[1], q[2])) for q in ((0, 0, 0), (.004, -.012, .018), (.014, -.014, .018 + up * .55), (.032, .002, .022 + up), (.052, .034, .018 + up + tip), (.066, .07, .004 + up + tip))]
+            sweep(pts, [(.007, .005), (.0135, .010), (.0165, .013), (.0165, .013), (.013, .010), (.004, .004)], m, self.head)
+        for i in range(13):  # combed-down texture at the back
+            a = 104 + i * 12.7
+            lo = curve(low, min(a, 360 - a)) + .012
+            pts = [self.on_head(a + (k - 2) * 1.5, .262 + (lo - .262) * k / 4, .025 - .002 * k) for k in range(5)]
+            sweep(pts, [(.012, .008), (.018, .009), (.018, .008), (.015, .007), (.005, .004)], m, self.head)
+
+    def shirt(self, style, c, m, skin, deep):
+        """'shirt' = buttons, collar and pocket; 'tee' = round neck."""
+        def front(x, z, out=0):  # point on the chest
+            if self.body:
+                return self.body.front(x, z, out)
+            rx, ry, y = (curve([(q[0], q[i]) for q in ((-.05, .172, .128, 0), (.03, .176, .132, 0), (.18, .168, .125, -.004), (.34, .192, .13, -.004), (.43, .182, .115, 0), (.485, .12, .088, .005), (.51, .055, .05, .005))], z) for i in (1, 2, 3))
+            return Vector((x, (y - ry * math.sqrt(max(0, 1 - (x / rx) ** 2))) * deep - out, z))
+        if style == 'tee' and self.body:
+            v = [self.body.round_neck(t * 10, k / 6) for k in range(7) for t in range(36)]
+            add(mesh(v, [(j * 36 + i, j * 36 + (i + 1) % 36, (j + 1) * 36 + (i + 1) % 36, (j + 1) * 36 + i) for j in range(6) for i in range(36)]), self.spine, m=skin)
+            sweep([self.body.round_neck(180 + t * 10, 0) for t in range(37)], [(.0075, .0055)] * 37, m, self.spine)
+            return
+        if style == 'tee':
+            def edge(t, k=1, out=.003):
+                return front(.088 * k * math.sin(rad(t)), .497 - .066 * k * math.cos(rad(t)), out)
+            v = [edge(t, k / 5) for k in range(6) for t in range(-90, 91, 15)]
+            add(mesh(v, [(j * 13 + i, (j + 1) * 13 + i, (j + 1) * 13 + i + 1, j * 13 + i + 1) for j in range(5) for i in range(12)]), self.spine, m=skin)
+            sweep([edge(t, 1.04) for t in range(-90, 91, 15)], [(.0085, .006)] * 13, m, self.spine)
+            torus(.082, .01, m, self.spine, (0, .012, .497)).scale = (1.06, .8, 1.2)
+            return
+        seam = mat(c.get('seam', '#C9CBD6'), .8)
+        v = [front(x * (1 - j / 6), .5 - j * (.0145 if self.body else .0165), .003) for j in range(7) for x in (-.05, -.025, 0, .025, .05)]
+        add(mesh(v, [(j * 5 + i, j * 5 + i + 1, j * 5 + i + 6, j * 5 + i + 5) for j in range(6) for i in range(4)]), self.spine, m=skin)  # open neckline
+        zs = [-.04 + i * .0355 for i in range(14)]
+        for a, b in zip(zs, zs[1:]):
+            p, q = front(0, a), front(0, b)
+            box((.032, .006, (q - p).length + .002), m, self.spine, (p + q) / 2, ((q - p).to_track_quat('Z', 'Y').to_euler()), 0)
+        for z in (.03, .125, .22, .315, .395):
+            ball((.0062, .003, .0062), seam, self.spine, front(0, z, .004))
+        e = front(.092, .285)
+        for size, at in (((.085, .006, .092), (0, 0, 0)), ((.087, .009, .018), (0, -.001, .043))):
+            d = front(.115, .285) - front(.07, .285) if self.body else Vector((math.cos(rad(29)), math.sin(rad(29)), 0))
+            box(size, m, self.spine, e + Vector(at), (0, 0, math.atan2(d.y, d.x)), .003)
+        for s in (-1, 1):  # collar: a band behind the neck and two pointed flaps
+            v = [Vector(q) for q in ((s * .004, .068, .56), (s * .05, .05, .56), (s * .07, .002, .55), (s * .052, -.052, .525), (s * .02, -.084, .488),
+                                     (s * .004, .092, .515), (s * .072, .072, .508), (s * .098, .004, .497), (s * .1, -.07, .472), (s * .066, -.118, .428))]
+            f = [(i, i + 1, i + 6, i + 5) for i in range(4)]
+            o = add(mesh(v, f, True), self.spine, m=m)
+            t = o.modifiers.new('t', 'SOLIDIFY')
+            t.thickness = .007
+            b = o.modifiers.new('b', 'BEVEL')
+            b.width, b.segments = .003, 2
 
     def bones(self):
         b = mat('#F4EFE2', .5, .35)
@@ -286,6 +522,11 @@ class Character:
         for side, L in self.limbs.items():
             f, out, e = p['arm_' + side]
             L['shoulder'].rotation_euler = (rad(-f - sway), rad(-L['s'] * out), 0)
+            if self.body:  # the collarbone lifts with a raised arm
+                up = 1 - (1 + math.cos(rad(f)) * math.cos(rad(out))) / 2
+                L['shoulder'].location = (L['s'] * (.176 - .015 * up), .004, .364 + .072 * up)
+                self.body.follow(side)
+                self.body.curl(side, k.get('hands', .28))
             L['elbow'].rotation_euler = (rad(-e), 0, 0)
             f, out, kn = p['leg_' + side]
             L['hip'].rotation_euler = (rad(-f), rad(-L['s'] * out), 0)
@@ -303,16 +544,24 @@ class Character:
         if not self.xray:
             up, slant, eye, mw, mh, curve = MOODS[k.get('mood', 'neutral')]
             blink = .12 if (t % 2.7) > 2.6 else 1
+            if self.real:
+                self.real.express(max(-1, min(1, curve)) * .5 - (mh > .015) * .3, min(1, mh / .045) if mh > .015 else 0, up * .3, slant * .00022, blink < 1)
+                return
             for s, e, b in self.face:
                 e.scale = (1, 1, eye * blink)
                 b.location.z = .186 + up
                 b.rotation_euler = (0, rad(s * slant * -1), rad(s * 16))
-            for i, o in enumerate(self.mouth):
-                q = (i - 4) / 4
-                o.location = (q * mw * .8, -.116 + q * q * mw * .3, .05 + curve * (q * q - .5) * .016)
-                o.scale = (mw * .22, .008, max(.0035, mh * math.sqrt(1 - q * q * .85)))
-                if mh > .015:  # wide open: one smooth oval instead of a row
-                    o.scale = (mw * .8, .012, mh) if i == 4 else (.0001,) * 3
+            v = []
+            for j in range(13):  # closed lips: a smooth curved tube, rebuilt every frame
+                q = (j - 6) / 6
+                thick = max(.0035, mh) * (1 - q ** 4 * .75)
+                mid = Vector((q * mw * .8, -.1165 + q * q * mw * .3, .05 + curve * (q * q - .45) * .017))
+                v += [mid + Vector((0, .007 * math.cos(math.pi * k / 4), thick * math.sin(math.pi * k / 4))) for k in range(8)]
+            self.mouth.data.vertices.foreach_set('co', [x for p in v for x in p])
+            self.mouth.data.update()
+            self.mouth.scale = (.0001 if mh > .015 else 1,) * 3
+            self.mouth_open.scale = (mw * .8, .012, mh) if mh > .015 else (.0001,) * 3
+            self.hole.scale = (mw * .62, .012, mh * .8) if mh > .015 else (.0001,) * 3
 
 
 # ---------------------------------------------------------------- props
@@ -536,10 +785,11 @@ things, names = [], {}
 for spec in shot.get('objects', []):
     person = spec['type'] == 'character'
     if person:
-        spec = {**story.get('characters', {}).get(spec.get('who'), {}), **spec}
+        spec = {**find_character(spec.get('who')), **spec}
     o = Character(spec) if person else Prop(spec)
     base = dict(t=0, at=[0, 0, 0], turn=0, tilt=0, scale=1, **(dict(pose='stand') if person else dict(progress=0)))
     base.update({k: spec[k] for k in ('at', 'turn', 'tilt', 'scale', 'pose', 'mood', 'do', 'speed') if k in spec})
+    base.setdefault('hands', spec.get('hands', .28)) if person else None
     things.append((o, prepare(spec.get('keys', [{'t': 0}]), base), spec))
     names[spec.get('name', spec.get('who', ''))] = o
 cam_keys = prepare(shot.get('camera', [{}]), dict(t=0, at=[0, -5, 1.4], look=[0, 0, 1], lens=35, shake=0))
@@ -547,7 +797,7 @@ cam_keys = prepare(shot.get('camera', [{}]), dict(t=0, at=[0, -5, 1.4], look=[0,
 
 def show(t):
     for o, keys, spec in things:
-        k = at_time(keys, t, ('at', 'turn', 'tilt', 'scale', 'pose', 'progress'))
+        k = at_time(keys, t, ('at', 'turn', 'tilt', 'scale', 'pose', 'progress', 'hands'))
         if 'on' in spec:  # e.g. "hero.knee_l": stick to a joint; 'at' becomes an offset
             who, joint = spec['on'].split('.')
             bpy.context.view_layer.update()

@@ -1,0 +1,101 @@
+{
+ "characters": {
+  "a": {
+   "head": "real",
+   "top": "tee",
+   "colors": {
+    "top": "#2F6F73"
+   },
+   "face": {
+    "beard": 0
+   }
+  },
+  "b": {
+   "head": "real",
+   "top": "shirt",
+   "colors": {
+    "top": "#D9822B"
+   },
+   "face": {
+    "skin": "#8A5A3C",
+    "hair": "#0D0908",
+    "nose_width": 0.04
+   }
+  }
+ },
+ "shots": [
+  {
+   "seconds": 1,
+   "set": "studio",
+   "camera": [
+    {
+     "t": 0,
+     "at": [
+      0,
+      -2.2,
+      1.62
+     ],
+     "look": [
+      0,
+      0,
+      1.6
+     ],
+     "lens": 75
+    }
+   ],
+   "objects": [
+    {
+     "type": "character",
+     "who": "a",
+     "mood": "happy"
+    }
+   ]
+  },
+  {
+   "seconds": 1,
+   "set": "studio",
+   "camera": [
+    {
+     "t": 0,
+     "at": [
+      0,
+      -5.6,
+      1.25
+     ],
+     "look": [
+      0,
+      0,
+      1.2
+     ],
+     "lens": 46
+    }
+   ],
+   "objects": [
+    {
+     "type": "character",
+     "who": "a",
+     "mood": "happy",
+     "at": [
+      -0.42,
+      0,
+      0
+     ],
+     "turn": 14,
+     "pose": "hands_up",
+     "hands": 0
+    },
+    {
+     "type": "character",
+     "who": "b",
+     "mood": "curious",
+     "at": [
+      0.42,
+      0,
+      0
+     ],
+     "turn": -14
+    }
+   ]
+  }
+ ]
+}

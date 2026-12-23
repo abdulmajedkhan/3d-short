@@ -1,6 +1,6 @@
 ---
 name: 3d-short
-description: Make a vertical 3D-animated "weird question" explainer short (the style popularised by Zack D. Films) from one idea - script, character sheet, storyboard, clips, voice, captions, final mp4. Use when the user asks for a Zack D style short, a 3D explainer short or reel, or a faceless 3D video.
+description: Make a vertical 3D-animated "weird question" explainer short (the style popularised by Zack D. Films) from one idea - script, character sheet, storyboard, clips, voice, captions, final mp4. Also turns a photo into a reusable 3D character (avatar). Use when the user asks for a Zack D style short, a 3D explainer short or reel, a faceless 3D video, or a 3D avatar or character from a photo.
 ---
 
 # 3D explainer short
@@ -72,7 +72,19 @@ props, sets, x-ray skeleton, camera and animation.
 Read `reference/story-format.md` before writing a story, and start from `examples/knees/story.json`.
 Record the voice first and set each shot's `seconds` from it. If something is missing (a prop, a
 pose, a set), add it to `scripts/kit.py` as a reusable type, not as one-off code, so the kit grows.
-Weak spots: realistic people, cloth, liquids, detailed hands. Use engine A for those.
+Weak spots: cloth folds, liquids, long hair, lip sync. Use engine A for those.
+
+#### Characters from a photo
+    python3 ~/.claude/skills/3d-short/scripts/avatar.py <photo> <name>
+
+Saves `~/3d-characters/<name>/` once; every story then uses `"who": "<name>"`. Check there first and reuse:
+never rebuild a character that exists, and never spend AI credits on one. Read `docs/avatar.md` before
+making or fixing an avatar, and `docs/how-it-works.md` before changing the code.
+- Only photos of the user or of someone who agreed. Nothing is uploaded.
+- Compare the result with the photo side by side at the same crop, name the differences, fix the biggest
+  first. Show the user stills and get a yes before animating.
+- Photos, `~/3d-characters` and measurements of real people never go into this repository. After changing
+  code, check that no default value comes from a real person.
 
 ## 5. Voice
 Fast, flat, matter-of-fact narrator. ElevenLabs `creative_generate_speech`, or the user's own

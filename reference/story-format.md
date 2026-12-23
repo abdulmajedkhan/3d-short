@@ -41,7 +41,27 @@ An object without `keys` can carry `at`, `turn`, `tilt`, `scale`, `pose`, `mood`
 - `do`: `walk` or `run`, a leg cycle on the spot; also move `at`, about 1.2 m/s walking and 3 m/s
   running. Set `"do": null` in a later key to stop.
 - `xray: true`: see-through body with a skeleton
-- `colors`: top, trousers, shoes, skin, hair
+- `colors`: top, trousers, shoes, sole, skin, hair, lips
+- Looks: `hair`: curly (default), swept, none · `beard: true` · `brows: "thick"` · `eyelids: true` ·
+  `nose: "broad"` · `jaw: "broad"` · `build: "sturdy"`
+- `head: "real"`: realistic face with hair strands and a one-piece body with jointed fingers. Tune it with `face`:
+  any value from `DEFAULT` in `scripts/realhead.py`, e.g. `{"nose_width": 0.040, "beard": 0}` (metres; `beard` 0 or 1)
+- `hands` (realistic characters, also in keys): 0 flat open hand, 0.28 relaxed (default), 1 fist
+- Clothes: `top`: hoodie (default), shirt, tee · `sleeves: "rolled"`
+
+### Saved characters
+A `who` that is not described in the story is looked up in `~/3d-characters/<who>/character.json` (change the
+folder with the `SHORT_CHARACTERS` environment variable). To change something for one story only, or use the same
+person twice, describe it with `saved`:
+
+```json
+"characters": {
+  "sara_work": {"saved": "sara", "outfit": "office"},
+  "sara_red": {"saved": "sara", "colors": {"top": "#B3262E"}}
+}
+```
+
+Making one from a photo: [docs/avatar.md](../docs/avatar.md).
 
 ## Props
 | Type | Options |
