@@ -75,7 +75,8 @@ class FaceFit:
         far = np.array([[0, .06], [-.05, .055], [.05, .055], [0, .10]])
         pair(far, back(far))
         self.warp = tps(np.array(src), np.array(dst))
-        img = bpy.data.images.load(os.path.join(os.path.dirname(os.path.abspath(path)), d['photo']))
+        self.marks = m
+        img = self.image = bpy.data.images.load(os.path.join(os.path.dirname(os.path.abspath(path)), d['photo']))
         w, h = img.size
         px = np.empty(w * h * img.channels, np.float32)
         img.pixels.foreach_get(px)

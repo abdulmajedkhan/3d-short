@@ -81,6 +81,7 @@ Saves `~/3d-characters/<name>/` once; every story then uses `"who": "<name>"`. C
 never rebuild a character that exists, and never spend AI credits on one. Read `docs/avatar.md` before
 making or fixing an avatar, and `docs/how-it-works.md` before changing the code.
 - Only photos of the user or of someone who agreed. Nothing is uploaded.
+- The photo is the truth: never redraw by formula something the photo shows (`scripts/photohead.py`).
 - Compare the result with the photo side by side at the same crop, name the differences, fix the biggest
   first. Show the user stills and get a yes before animating.
 - Photos, `~/3d-characters` and measurements of real people never go into this repository. After changing

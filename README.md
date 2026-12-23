@@ -70,7 +70,7 @@ python3 ~/.claude/skills/3d-short/scripts/make_short.py my-short
 [reference/story-format.md](reference/story-format.md).
 
 ## What is inside
-- Photo to 3D character: measured face, photo skin, real hair and beard strands, jointed fingers
+- Photo to 3D character: outline, eyes, beard and hair direction read from the photo, mouth that opens, jointed fingers
 - A saved-character library with outfits
 - A sample cartoon character with 12 poses, 6 moods, walk and run cycles, changeable colours and an x-ray mode
 - 11 props and 4 sets
@@ -79,8 +79,8 @@ python3 ~/.claude/skills/3d-short/scripts/make_short.py my-short
 - Optional: the skill can also use a paid AI video service for a more realistic look
 
 ## Limits
-No lip sync, no cloth or liquid simulation. Realistic characters: one hair style (short sides, side-swept top),
-no glasses, no long hair, likeness is best from the front, and photo reading needs macOS. They also render slower
+No lip sync, no cloth or liquid simulation. Characters from a photo: best with short to medium dark hair and a
+plain background, no glasses, sides and ears are estimated, and photo reading needs macOS. They also render slower
 than the cartoon character.
 
 ## Documentation

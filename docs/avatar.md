@@ -21,6 +21,8 @@ Treat this folder as private: it holds a real person's face. Never commit it.
 - Straight to the camera, head level, eyes open, mouth closed
 - At least 120 pixels between the eyes; sharp; soft light from the front
 - No glasses or cap, hair off the eyebrows
+- A plain, one-colour background that is clearly lighter than the hair or a different colour: the outline of the hair is read from it
+- The whole head with a little space above the hair
 
 The tool prints a note when the head is turned or tilted, or the face is small.
 
@@ -45,19 +47,17 @@ Put values in `face` inside `character.json`. They win over the scan. Lengths ar
 
 | Looks wrong | Change |
 |---|---|
-| Nose too wide / flat | `nose_width`, `nose_out` (how far it sticks out) |
-| Eyes too open or narrow | `eye_open`, `eye_width` |
-| Mouth | `mouth_width`, `smile` (0 to 1) |
+| Nose too flat from the side | `nose_out` (how far it sticks out) |
+| Face too bright or dark in the scene | `glow` (default 0.5) and `light` (default 0.55) |
 | Beard appears or is missing | `beard`: 0 or 1 |
-| Hair too flat or tall | `volume`, `top_length`, `hairline` (height above the pupils) |
-| Face too wide or narrow | `rings` in `scripts/realhead.py` explains the outline |
 | Skin or hair colour | `skin` and `hair` inside `colors` |
 
 ## Known limits
-- One hair style. Long, very curly, grey or light hair and bald heads are not handled well.
+- Short to medium dark hair works best. Long, light or grey hair and bald heads are not handled well yet.
+- Busy backgrounds can spoil the outline of the hair.
 - Beard and brows are found by darkness, so they need to be clearly darker than the skin.
-- The photo covers the front; the sides are painted to match and the profile of the nose is a guess.
-- Light in the photo is evened out left to right, but strong shadows still show.
+- One front photo cannot show the sides: ears, side hair and the depth of the nose are estimated.
+- Shadows in the photo stay on the face. Soft front light avoids this.
 - Landmark reading uses Apple's Vision, so it needs macOS. Elsewhere, produce `face-scan.json` with another
   landmark detector: `size`, `photo` and `marks`, with point order as in `scripts/face_marks.swift`
   (`_r` = the person's right side). This route is untested.

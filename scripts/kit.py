@@ -261,6 +261,8 @@ class Character:
             seat = empty(self.head, (0, -.012, .112))
             seat.scale = (1.0,) * 3
             look = {k: c[k] for k in ('skin', 'hair', 'lips') if k in spec.get('colors', {})}
+            if spec.get('face', {}).get('scan'):
+                from photohead import PhotoHead as RealHead
             self.real = RealHead(seat, {**look, **spec.get('face', {})})
             c['skin'] = self.real.f['skin']  # hands and neck match the face
             skin = mat(c['skin'], .5)
@@ -462,10 +464,21 @@ class Character:
         for s in (-1, 1):  # collar: a band behind the neck and two pointed flaps
             v = [Vector(q) for q in ((s * .004, .068, .56), (s * .05, .05, .56), (s * .07, .002, .55), (s * .052, -.052, .525), (s * .02, -.084, .488),
                                      (s * .004, .092, .515), (s * .072, .072, .508), (s * .098, .004, .497), (s * .1, -.07, .472), (s * .066, -.118, .428))]
-            f = [(i, i + 1, i + 6, i + 5) for i in range(4)]
+            n = 5
+            if self.body:  # real size: folds close to the neck and lies on the shirt
+                top = ((0, .064, .546), (.041, .050, .544), (.057, .010, .535), (.051, -.036, .516), (.022, -.078, .489))
+                low = ((0, .083, .514), (.056, .069, .510), (.083, .008, .500), (.077, -.054, .478), (.050, -.106, .438))
+                n = 17
+                v = []
+                for row in (top, low):
+                    line = [Vector(curve([(j, q[c]) for j, q in enumerate(row)], i / 4) for c in range(3)) for i in range(n)]
+                    for _ in range(4):  # round the corners
+                        line = [line[0], *((a + b * 2 + c) / 4 for a, b, c in zip(line, line[1:], line[2:])), line[-1]]
+                    v += [Vector((s * q.x, q.y, q.z)) for q in line]
+            f = [(i, i + 1, i + n + 1, i + n) for i in range(n - 1)]
             o = add(mesh(v, f, True), self.spine, m=m)
             t = o.modifiers.new('t', 'SOLIDIFY')
-            t.thickness = .007
+            t.thickness = .004 if self.body else .007
             b = o.modifiers.new('b', 'BEVEL')
             b.width, b.segments = .003, 2
 

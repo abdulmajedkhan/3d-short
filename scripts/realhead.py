@@ -136,7 +136,10 @@ class RealHead:
         d += .0009 * G(.0035, (mz + base) / 2, .0016, .006) - .0009 * G(0, (mz + base) / 2, .0018, .006)
         # eye openings
         self.eye = self.almond(X, z)
-        d -= .010 * step(.9, 1.02, self.eye)
+        if not self.fit:
+            d -= .010 * step(.9, 1.02, self.eye)  # opening for the eyeball
+        else:
+            d += .0085 * G(ex, -.0005, .0125, .0070)  # with a photo the eye is part of the skin
         front = step(-.05, .35, c)
         return np.stack([x, y - d * front, z], -1)
 
@@ -341,7 +344,13 @@ class RealHead:
         mw, mz = self.f['mouth_width'] / 2, self.f['mouth']
         for data, name, owner, p0, root, lash in self.parts:
             p = p0
-            if blink and owner is self.obj.data:
+            if blink and owner is self.obj.data and self.fit:
+                X_, z_ = np.abs(root[:, 0]), root[:, 2]
+                e = self.f['eye_open']
+                fold = np.exp(-((X_ - self.f['pupils'] / 2) / (self.f['eye_width'] * .56)) ** 4) * (root[:, 1] < 0)
+                down = np.interp(z_, [-e * 1.1, e * .75, e * .75 + .009], [0, e * 1.82, 0]) * fold * blink
+                p = p + np.stack([0 * down, -.0012 * np.clip(down / e, 0, 1), -down], -1)
+            elif blink and owner is self.obj.data:
                 p = p + (self.shut - p) * blink
                 for b in self.balls:
                     c, R = b.location, .0129
@@ -354,13 +363,15 @@ class RealHead:
             corner = np.exp(-((X - mw) / .014) ** 2 - ((z - mz) / .013) ** 2) * front
             d[:, 2] += corner * smile * .0055
             d[:, 0] += np.sign(x) * corner * smile * .003
-            top = np.exp(-((z - self.f['brow_z'] - .004) / .012) ** 2) * front * step(.007, .010, z)
+            top = np.exp(-((z - self.f['brow_z'] - .004) / .012) ** 2) * front * (step(.001, .013, z) if self.fit else step(.007, .010, z))
             d[:, 2] += top * (brow + slant * np.interp(X, [.008, .03, .055], [1, 0, -.8]))
             if lash:
                 d[:, 2] -= blink * .0045
             p = p + d
             if jaw:
                 soft = np.interp(X, [0, mw * .8, mw * 1.25, .07], [.0007, .0007, .012, .03])
+                if self.fit:  # opening narrows towards the corners
+                    soft = np.interp(X / mw, [0, .35, .65, .95, 1.3, 2.4], [.0008, .0011, .0028, .010, .016, .03])
                 w = step(soft, -soft, z - self.mouth_line(X)) * step(.05, .0, y) * jaw
                 ang = w * .20
                 py, pz = p[:, 1] - .012, p[:, 2] + .025
