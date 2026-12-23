@@ -70,7 +70,7 @@ python3 ~/.claude/skills/3d-short/scripts/make_short.py my-short
 [reference/story-format.md](reference/story-format.md).
 
 ## What is inside
-- Photo to 3D character: outline, eyes, beard and hair direction read from the photo, mouth that opens, jointed fingers
+- Photo to 3D character: a modelled 3D design whose hair, brows, beard and proportions are measured from the photo; mouth that opens, blinking eyes, jointed fingers
 - A saved-character library with outfits
 - A sample cartoon character with 12 poses, 6 moods, walk and run cycles, changeable colours and an x-ray mode
 - 11 props and 4 sets

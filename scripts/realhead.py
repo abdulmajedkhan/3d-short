@@ -44,6 +44,9 @@ def principled(name, color, rough, **k):
 
 
 class RealHead:
+    photo_look = False   # True: the eyes are part of a photo laid on the skin
+    deep_mouth = False   # True: there are teeth and a hollow behind the lips
+
     def __init__(self, parent, spec=None):
         spec = dict(spec or {})
         self.fit = None
@@ -70,7 +73,7 @@ class RealHead:
         self.skin()
         self.eyes()
         self.ears()
-        self.hair_mat, self.beard_mat = self.strand_mat(.42, .16), self.strand_mat(.6, .09)
+        self.hair_mat, self.beard_mat = self.strand_mat(.42, f.get('hair_gloss', .16)), self.strand_mat(.6, .09)
         self.brows()
         self.beard()
         self.scalp()
@@ -82,7 +85,11 @@ class RealHead:
         c = lin(self.f['hair'])
         ramp.color_ramp.elements[0].color, ramp.color_ramp.elements[1].color = (*c * .55, 1), (*np.minimum(c * 1.6, 1), 1)
         nt.links.new(info.outputs['Random'], ramp.inputs[0])
-        nt.links.new(ramp.outputs[0], b.inputs['Base Color'])
+        at, mul = nt.nodes.new('ShaderNodeAttribute'), nt.nodes.new('ShaderNodeVectorMath')
+        at.attribute_name, mul.operation = 'shade', 'SCALE'
+        nt.links.new(ramp.outputs[0], mul.inputs[0])
+        nt.links.new(at.outputs['Fac'], mul.inputs['Scale'])
+        nt.links.new(mul.outputs[0], b.inputs['Base Color'])
         return m
 
     # ------------------------------------------------ the sculpted surface
@@ -101,20 +108,21 @@ class RealHead:
         d = np.zeros_like(x)
         d += .0045 * G(.028, .0135, .024, .0080) + .003 * G(0, .016, .013, .012)       # brow bone
         d -= .0095 * G(ex - .001, .001, .0165, .0105) + .0035 * G(.014, .001, .007, .010)  # sockets
-        d += .0025 * G(ex, .0065, .016, .0036)                                         # upper lid fold
-        d -= .0016 * G(ex, .0074, .0145, .0011)
-        d += .0030 * G(ex, -.0082, .013, .0036) - .0005 * G(ex - .003, -.0140, .014, .0035)                                         # lower lid
+        bend = z + 11 * (X - ex) ** 2  # the fold runs parallel to the lid
+        d += .0025 * np.exp(-((X - ex) / .016) ** 2 - ((bend - .0065) / .0036) ** 2)     # upper lid fold
+        d -= .0017 * np.exp(-((X - ex) / .013) ** 4 - ((bend - .0080) / .0012) ** 2)
+        d += .0020 * G(ex, -.0082, .013, .0042)                                         # lower lid
         # nose
         tip, base, out = f['nose_tip'], f['nose_base'], f['nose_out']
-        under = base + np.interp(X, [0, .004, .0095, .0145, .020, .03], [-.0022, -.0012, .0022, .0012, -.0004, .001])  # tip hangs, nostrils arch
-        cut = step(under - .0012, under + .0085 - .003 * np.clip(X / .012, 0, 1), z)
+        under = base + np.interp(X, [0, .004, .0095, .0145, .020, .03], [-.0034, -.0022, .0014, .0010, -.0004, .001])  # tip hangs, nostrils arch
+        cut = step(under - .0012, under + f.get('nose_round', .0058) - .0016 * np.clip(X / .012, 0, 1), z)
         ridge = out * (.16 * step(.020, .004, z) + .50 * np.clip((.004 - z) / (.004 - tip), 0, 1.05) ** 1.15)
-        w = np.interp(z, [tip, tip * .5, 0, .015], [.0125, .0100, .0088, .011])
-        d += cut * (ridge * np.exp(-np.abs(X / w) ** 2) + out * .44 * G(0, tip + .0005, .0112, .0098, 2.2))
+        w = np.interp(z, [tip, tip * .5, 0, .015], [.0122, .0092, .0078, .010])
+        d += cut * (ridge * np.exp(-np.abs(X / w) ** 2) + out * .52 * G(0, tip + .0005, .0108, .0095, 2.2))
         d += .0025 * G(.013, tip * .62, .009, .012)  # sides of the nose run softly into the cheek
         wing = f['nose_width'] / 2
         d += .0098 * step(under - .001, under + .006, z) * G(wing - .0066, base + .0080, .0064, .0076, 2.2)
-        d -= .0014 * G(wing + .002, base + .011, .0032, .008) + .0016 * G(.0120, base + .0125, .0026, .0050)
+        d -= .0013 * G(wing + .0028, base + .008, .0040, .008) + .0013 * G(.0122, base + .0125, .0026, .0052)  # crease around the wing
         d -= .004 * G(.0082, base + .0022, .0040, .0022)                                # nostrils
         # cheeks and smile folds
         d += .0045 * G(.045, -.026, .018, .017) + .0032 * f['smile'] * G(.038, -.040, .013, .013) + .0025 * G(.050, -.055, .018, .02)
@@ -136,7 +144,7 @@ class RealHead:
         d += .0009 * G(.0035, (mz + base) / 2, .0016, .006) - .0009 * G(0, (mz + base) / 2, .0018, .006)
         # eye openings
         self.eye = self.almond(X, z)
-        if not self.fit:
+        if not self.photo_look:
             d -= .010 * step(.9, 1.02, self.eye)  # opening for the eyeball
         else:
             d += .0085 * G(ex, -.0005, .0125, .0070)  # with a photo the eye is part of the skin
@@ -170,6 +178,28 @@ class RealHead:
         me = bpy.data.meshes.new('skin')
         me.from_pydata(P.reshape(-1, 3), [], F)
         me.polygons.foreach_set('use_smooth', np.ones(len(F), bool))
+        col = self.paint(P, A, Z)
+        if self.fit:
+            self.photo_skin(col, P, np.abs(P[..., 0]), P[..., 0], Z, A, self.lz, self.q)
+        at = me.color_attributes.new('col', 'FLOAT_COLOR', 'POINT')
+        at.data.foreach_set('color', np.concatenate([np.clip(col, 0, 1), np.ones((*Z.shape, 1))], -1).astype(np.float32).ravel())
+        self.skin_mat = self.skin_material()
+        self.obj = link(me, self.parent, self.skin_mat)
+        flat = P.reshape(-1, 3)
+        self.parts.append((me.vertices, 'co', me, flat, flat, False))
+        self.shut = self.eyes_shut(A, Z)
+
+    def eyes_shut(self, A, Z):
+        """The same skin with the eyes closed."""
+        f = self.f
+        keep, f['eye_open'] = f['eye_open'], .0006
+        p = self.surf(A, Z).reshape(-1, 3)
+        f['eye_open'] = keep
+        return p
+
+    def paint(self, P, A, Z, hair=None):
+        """Skin colours by hand: cheeks, lids, lips, beard shadow. Call right after surf(A, Z)."""
+        f = self.f
         x, X, y = P[..., 0], np.abs(P[..., 0]), P[..., 1]
         base, lip = lin(f['skin']), lin(f['lips'])
         col = np.broadcast_to(base, P.shape).copy()
@@ -178,7 +208,7 @@ class RealHead:
             m = np.clip(mask, 0, 1)[..., None] * k
             col[:] = col * (1 - m) + np.asarray(c) * m
         B = lambda x0, zc, sx, sz: np.exp(-((X - x0) / sx) ** 2 - ((Z - zc) / sz) ** 2) * (y < 0)
-        tint(B(.046, -.03, .018, .016) + B(0, f['nose_tip'], .014, .009), base * [1.12, .74, .66], .45)
+        tint(B(.046, -.03, .018, .016) + B(0, f['nose_tip'], .014, .009), base * [1.12, .74, .66], f.get('blush', .45))
         tint(B(0, .045, .04, .02), base * [1.12, 1.08, 1.05], .5)
         tint(B(f['pupils'] / 2, -.008, .015, .006) + B(.017, .003, .006, .007), base * [.62, .5, .5], .55)
         tint(B(f['pupils'] / 2, .006, .016, .004), base * [.62, .48, .45], .42)
@@ -187,23 +217,24 @@ class RealHead:
         tint(inlip, lip, .78)
         tint(B(.0225, f['nose_base'] + .010, .0025, .008) + B(0, f['nose_base'] - .001, .018, .002), base * [.55, .4, .38], .5)
         tint(np.exp(-(lz / .0007) ** 2) * step(1.12, .95, q) * (y < 0), base * [.16, .08, .08], .9)
-        tint(B(.0092, f['nose_base'] + .0030, .0044, .0021), base * .03, 1.0)
+        tint(B(.0092, f['nose_base'] + .0030, .0044, .0021), base * [.10, .03, .03], 1.0)
+        tint(B(.0085, f['nose_base'] + .0015, .011, .0035), base * [.62, .34, .30], .6)  # warm shade under the nose
         tint(step(.8, 1.0, self.eye) * step(1.25, 1.0, self.eye), base * [.3, .16, .14], .8)
-        dark = lin(f['hair']) * 1.6
+        dark = lin(f['hair']) * f.get('scalp_tone', 1.6)
         aa = np.abs(A)
         tint(self.beard_density(P.reshape(-1, 3), aa.reshape(-1)).reshape(X.shape), base * [.22, .18, .18], .72)
-        tint(self.scalp_mask(aa, Z), dark, .93)
-        for q in range(14):  # uneven skin tone
+        tint(self.scalp_mask(aa, Z) if hair is None else hair, dark, .93)
+        for q in range(14 if f.get('grain', 1) else 0):  # uneven skin tone
             w = self.rng.normal(0, 260, 3)
             col *= (1 + .012 * np.sin(P @ w + q))[..., None] * [1, 1 - .003 * (q % 3), 1]
         for mx, mz_, mr in f.get('moles', []):
             tint(np.exp(-((x - mx) ** 2 + (Z - mz_) ** 2) / mr ** 2) * (y < 0), base * [.35, .22, .18], .75)
-        col *= (1 + self.rng.normal(0, .035, X.shape))[..., None]
-        if self.fit:
-            self.photo_skin(col, P, X, x, Z, A, lz, q)
-        at = me.color_attributes.new('col', 'FLOAT_COLOR', 'POINT')
-        at.data.foreach_set('color', np.concatenate([np.clip(col, 0, 1), np.ones((*X.shape, 1))], -1).astype(np.float32).ravel())
-        m, b = principled('skin', f['skin'], .47, Subsurface_Weight=.12, Subsurface_Scale=.006, Specular_IOR_Level=.4)
+        col *= (1 + self.rng.normal(0, .035, X.shape) * f.get('grain', 1))[..., None]
+        return col
+
+    def skin_material(self):
+        f = self.f
+        m, b = principled('skin', f['skin'], .47, Subsurface_Weight=.12, Subsurface_Scale=.006, Specular_IOR_Level=f.get('shine', .4))
         nt = m.node_tree
         N = nt.nodes.new
         c = N('ShaderNodeVertexColor')
@@ -215,13 +246,7 @@ class RealHead:
         nt.links.new(co.outputs['Object'], no.inputs['Vector'])
         nt.links.new(no.outputs[0], bu.inputs['Height'])
         nt.links.new(bu.outputs[0], b.inputs['Normal'])
-        self.skin_mat = m
-        self.obj = link(me, self.parent, m)
-        flat = P.reshape(-1, 3)
-        self.parts.append((me.vertices, 'co', me, flat, flat, False))
-        keep, f['eye_open'] = f['eye_open'], .0006  # the same skin with the eyes shut
-        self.shut = self.surf(A, Z).reshape(-1, 3)
-        f['eye_open'] = keep
+        return m
 
     def photo_skin(self, col, P, X, x, Z, A, lz, q):
         """Lay the photo over the front of the face and fade into the painted skin at the sides."""
@@ -269,7 +294,7 @@ class RealHead:
 
     def eyes(self):
         f = self.f
-        m, b = principled('eye', '#D9D2CC', .10, Specular_IOR_Level=.45)
+        m, b = principled('eye', '#EFE9E3', .08, Specular_IOR_Level=.5)
         nt = m.node_tree
         N, L = nt.nodes.new, nt.links.new
         co, sep, dist, ramp = N('ShaderNodeTexCoord'), N('ShaderNodeVectorMath'), N('ShaderNodeVectorMath'), N('ShaderNodeValToRGB')
@@ -281,16 +306,32 @@ class RealHead:
         el = ramp.color_ramp.elements
         iris = lin(f['iris'])
         el[0].position, el[0].color = .19, (.003, .002, .002, 1)
-        el[1].position, el[1].color = .24, (*iris * 1.5, 1)
-        for p, c in ((.49, iris * .9), (.575, iris * .2), (.63, lin('#A3948C')), (1.05, lin('#7E655E'))):
+        el[1].position, el[1].color = .25, (*iris * 1.5, 1)
+        for p, c in ((.50, iris * .9), (.60, iris * .2), (.65, lin('#E9E2DC')), (1.05, lin('#B79A90'))):
             e = el.new(p)
             e.color = (*c, 1)
         L(ramp.outputs[0], b.inputs['Base Color'])
+        # the bright spot that makes an eye look alive
+        off, far, spot = N('ShaderNodeVectorMath'), N('ShaderNodeVectorMath'), N('ShaderNodeMapRange')
+        off.operation, far.operation = 'SUBTRACT', 'LENGTH'
+        off.inputs[1].default_value = (-.20, 0, .20)
+        L(sep.outputs[0], off.inputs[0])
+        L(off.outputs[0], far.inputs[0])
+        L(far.outputs['Value'], spot.inputs['Value'])
+        for i, v in zip((1, 2, 3, 4), (.085, .055, 0, 1)):
+            spot.inputs[i].default_value = v
+        b.inputs['Emission Color'].default_value = (1, 1, 1, 1)
+        L(spot.outputs[0], b.inputs['Emission Strength'])
         self.balls = []
         for s in (-1, 1):
             x = s * f['pupils'] / 2
             lid = self.surf(np.arcsin(np.clip(abs(x) / .0748, 0, 1) ** (2.25 / 2)), np.array(.0062))[1]
-            self.balls.append(self.sphere(.0122, m, (x, lid + .0122 + .0005, -.0002)))
+            self.balls.append(self.sphere(.0122, m, (x, lid + .0122 + .0005, .0012)))
+        duct, _ = principled('duct', '#C78377', .25)
+        for s in (-1, 1):  # tear duct: closes the inner corner of the eye
+            X = np.array([f['pupils'] / 2 - f['eye_width'] * .478])
+            c = self.at_x(X, np.array([-.0006]))[0]
+            self.sphere(.0017, duct, (s * c[0], c[1] + .0012, c[2]), (1.25, .7, .8), 20)
         lash, _ = principled('lash', '#0B0706', .6)
         roots, tips = [], []
         for s in (-1, 1):
@@ -300,12 +341,12 @@ class RealHead:
             p = self.at_x(X, zu + .0006) * [s, 1, 1] + [0, -.0003, 0]
             d = np.stack([s * u * .45, -np.ones_like(u), .45 + 0 * u], -1)
             roots.append(p)
-            tips.append(p + d / np.linalg.norm(d, axis=1)[:, None] * (.0050 + .002 * u)[:, None])
+            tips.append(p + d / np.linalg.norm(d, axis=1)[:, None] * (.0036 + .0016 * u)[:, None])
         a, b = np.concatenate(roots), np.concatenate(tips)
         t = np.linspace(0, 1, 5)[None, :, None]
         P = a[:, None] + (b - a)[:, None] * t
         P[..., 2] += (t[..., 0] ** 2 - t[..., 0]) * .002
-        self.strands(P, .00022, lash)
+        self.strands(P, .00015, lash)
 
     def at_x(self, X, z):
         """Point on the front of the face at a given x."""
@@ -344,7 +385,7 @@ class RealHead:
         mw, mz = self.f['mouth_width'] / 2, self.f['mouth']
         for data, name, owner, p0, root, lash in self.parts:
             p = p0
-            if blink and owner is self.obj.data and self.fit:
+            if blink and owner is self.obj.data and self.photo_look:
                 X_, z_ = np.abs(root[:, 0]), root[:, 2]
                 e = self.f['eye_open']
                 fold = np.exp(-((X_ - self.f['pupils'] / 2) / (self.f['eye_width'] * .56)) ** 4) * (root[:, 1] < 0)
@@ -363,14 +404,18 @@ class RealHead:
             corner = np.exp(-((X - mw) / .014) ** 2 - ((z - mz) / .013) ** 2) * front
             d[:, 2] += corner * smile * .0055
             d[:, 0] += np.sign(x) * corner * smile * .003
-            top = np.exp(-((z - self.f['brow_z'] - .004) / .012) ** 2) * front * (step(.001, .013, z) if self.fit else step(.007, .010, z))
+            if self.fit:  # brows of all shapes move as one piece
+                top = np.exp(-((z - .0135) / .015) ** 4) * front * step(.001, .013 if self.photo_look else .007, z)
+            else:
+                top = np.exp(-((z - self.f['brow_z'] - .004) / .012) ** 2) * front * step(.007, .010, z)
             d[:, 2] += top * (brow + slant * np.interp(X, [.008, .03, .055], [1, 0, -.8]))
             if lash:
-                d[:, 2] -= blink * .0045
+                d[:, 2] -= blink * (z + .0030) * .96  # down to the closed lid
+                d[:, 1] -= blink * .0008
             p = p + d
             if jaw:
                 soft = np.interp(X, [0, mw * .8, mw * 1.25, .07], [.0007, .0007, .012, .03])
-                if self.fit:  # opening narrows towards the corners
+                if self.deep_mouth:  # opening narrows towards the corners
                     soft = np.interp(X / mw, [0, .35, .65, .95, 1.3, 2.4], [.0008, .0011, .0028, .010, .016, .03])
                 w = step(soft, -soft, z - self.mouth_line(X)) * step(.05, .0, y) * jaw
                 ang = w * .20
@@ -382,7 +427,8 @@ class RealHead:
                 owner.update()
 
     # ------------------------------------------------ hair
-    def strands(self, P, radius, m, taper=.25):
+    def strands(self, P, radius, m, taper=.25, shade=None):
+        """shade (n, k): brightness along each hair; dark roots and lighter tips by default"""
         n, k = P.shape[:2]
         if not n:
             return
@@ -392,6 +438,9 @@ class RealHead:
         r = cu.attributes.get('radius') or cu.attributes.new('radius', 'FLOAT', 'POINT')
         t = np.linspace(0, 1, k)
         r.data.foreach_set('value', np.tile(radius * (1 - (1 - taper) * t ** 2), n).astype(np.float32))
+        if shade is None:
+            shade = np.tile(.55 + .75 * t, (n, 1))
+        cu.attributes.new('shade', 'FLOAT', 'POINT').data.foreach_set('value', shade.astype(np.float32).ravel())
         self.parts.append((cu.attributes['position'].data, 'vector', cu, P.reshape(-1, 3), np.repeat(P[:, 0], k, 0), m.name.startswith('lash')))
         return link(cu, self.parent, m)
 
@@ -435,7 +484,7 @@ class RealHead:
         if self.fit:
             n = int(30000 * f['strands'])
             X, z, s = r.uniform(.004, .066, n), r.uniform(-.002, .032, n), r.choice([-1, 1], n)
-            keep = r.uniform(0, 1, n) < (self.fit.dark(np.stack([X * s, z], -1)) * self.fit.brow_mask(X, z)) ** 1.8
+            keep = r.uniform(0, 1, n) < (self.fit.dark(np.stack([X * s, z], -1)) * self.fit.brow_mask(X, z)) ** f.get('brow_soft', 1.8)
             X, z, s = X[keep][:5200], z[keep][:5200], s[keep][:5200]
             b = self.fit.brow
             u = np.clip((X - .010) / .045, 0, 1)
@@ -486,7 +535,7 @@ class RealHead:
             low = np.interp(X, [0, .012, .022, .034, .05, .075], [nb - .004, nb - .003, nb - .006, mz + .012, mz + .030, mz + .06])
             ph *= step(low + .002, low - .002, z)
             bare = np.exp(-((X - .0195) / .0085) ** 4 - ((z - mz + .0125) / .0085) ** 4)  # skin beside the soul patch
-            ph = ph ** (1 + 5 * bare)
+            ph = ph ** (1 + f.get('bare', 5) * bare)
             d = d * (1 - seen) + ph * 1.5 * seen
             if not f['beard']:  # clean chin: only a moustache can remain
                 d = ph * 1.5 * seen * (z > mz - .002) * (X < .036)
@@ -515,7 +564,15 @@ class RealHead:
         L = np.interp(z, [-.119, -.10, -.075, -.045, 0], [.0125, .013, .0105, .006, .004]) * r.uniform(.6, 1.1, len(p))
         above = np.clip(z - self.mouth_line(X) + .0012, .0022, .0088)  # trimmed at the lip
         L = np.where(must, np.where(X < f['mouth_width'] / 2, above, .0088) * r.uniform(.75, 1.08, len(p)), L)
-        self.strands(self.grow(p, nrm, flow, L, 6, np.where(must, .3, .62)[:, None], .22, .42, 14), .00017, self.beard_mat)
+        L = L * (.40 + .60 * np.clip(self.beard_density(p, np.abs(a)), 0, 1))  # short at the edges: a trimmed line
+        self.strands(self.grow(p, nrm, flow, L, 6, np.where(must, .3, .62)[:, None], .22, .42, 14), .00017, self.beard_mat, .25,
+                     np.outer(self.patchy(p), np.linspace(.55, 1.35, 6)))
+
+    def patchy(self, p):
+        """Soft light and dark areas, so thick hair does not look like one flat colour."""
+        r = np.random.default_rng(5)
+        v = sum(np.sin(p @ r.normal(0, 420, 3) + r.uniform(0, 6)) for _ in range(6)) / 2.4
+        return np.clip(.95 + .38 * v, .35, 1.7)
 
     LOW = [(0, 1), (.62, 1), (.74, .064), (.92, .050), (1.06, .034), (1.16, .0), (1.20, -.018), (1.40, -.020), (1.46, .014), (1.80, .016), (2.02, -.03), (2.4, -.066), (3.15, -.072)]
 

@@ -9,7 +9,7 @@ A plan only. Nothing here is built yet, and items marked *test first* are open q
 |---|---|
 | `face_marks.swift` | runs on iPhone almost as it is. Android needs another detector, such as MediaPipe Face Landmarker, and a table that maps its points to ours |
 | `facefit.py` | plain maths; can be rewritten in Swift, Kotlin or TypeScript |
-| `realhead.py` and `photohead.py` surface | plain maths plus one cleaned-up picture, which a phone can show as a normal texture; gives the same points for everyone, so expressions work for every face |
+| `realhead.py`, `photohead.py` and `designhead.py` surface | plain maths with colours per point, no photo on the face; gives the same points for everyone, so expressions work for every face |
 | `realbody.py` | build once in Blender, ship a few finished bodies and outfits |
 | Hair strands | too heavy for phones: about 200,000 strands. Replace with flat textured strips ("hair cards") |
 | `character.json` | the save format, and the link to video rendering |

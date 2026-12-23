@@ -49,7 +49,7 @@ class FaceFit:
         mouth = inner[:, 1].mean()
         self.params = dict(
             eye_width=float(width), eye_open=float(np.clip(eye[1:3, 1].mean() - eye[4:6, 1].mean(), .0045, .0115)),
-            nose_width=float(max(np.ptp(nose[:, 0]) * 1.2, .030)), nose_base=float(nose[3:6, 1].mean()), nose_tip=float(nose[3:6, 1].mean() + .0118),
+            nose_width=float(max(np.ptp(nose[:, 0]) * 1.12, .030)), nose_base=float(nose[3:6, 1].mean()), nose_tip=float(nose[3:6, 1].mean() + .0118),
             mouth=float(mouth), mouth_width=float(abs(corner[0]) * 2), mouth_curve=float(np.clip(corner[1] - mouth, -.002, .005)))
         self.brow = brow
         # where each landmark sits on the model, and where it is in the photo
@@ -86,6 +86,8 @@ class FaceFit:
         cheek = np.array([[-.036, -.024], [.036, -.024], [-.018, .040], [.018, .040], [0, .044], [-.044, -.012]])
         cheek = (cheek[:, None] + np.random.default_rng(1).normal(0, .003, (6, 200, 2))).reshape(-1, 2)
         self.cheek = np.median(self.at(cheek), 0)
+        low = np.array([(x, mouth - .0045) for x in np.linspace(-.010, .010, 80)])
+        self.lip = np.median(self.at(low), 0)
         lum = lambda c: c @ [.3, .6, .1]
         jaw = np.array([(s * x, z) for s in (-1, 1) for x in (.012, .024, .034) for z in (-.090, -.096, -.102)])
         self.params['beard'] = int(self.dark(jaw).mean() > .4)

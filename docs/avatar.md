@@ -12,7 +12,7 @@ It writes `~/3d-characters/sara/`:
 |---|---|
 | `character.json` | the character: edit this |
 | `face-scan.json` | face landmarks in photo pixels |
-| `face.jpg` | a copy of the photo, used as the skin |
+| `face.jpg` | a copy of the photo, used for measuring |
 | `avatar.png` | three test pictures |
 
 Treat this folder as private: it holds a real person's face. Never commit it.
@@ -48,7 +48,9 @@ Put values in `face` inside `character.json`. They win over the scan. Lengths ar
 | Looks wrong | Change |
 |---|---|
 | Nose too flat from the side | `nose_out` (how far it sticks out) |
-| Face too bright or dark in the scene | `glow` (default 0.5) and `light` (default 0.55) |
+| Eyebrows too thin or thick | `brow_full` (1 = as measured) |
+| Hair too shiny or dull | `hair_gloss` (0 to 0.5) |
+| You want the real photo on the face | `"style": "photo"`, tuned with `glow` and `light` |
 | Beard appears or is missing | `beard`: 0 or 1 |
 | Skin or hair colour | `skin` and `hair` inside `colors` |
 
@@ -57,7 +59,7 @@ Put values in `face` inside `character.json`. They win over the scan. Lengths ar
 - Busy backgrounds can spoil the outline of the hair.
 - Beard and brows are found by darkness, so they need to be clearly darker than the skin.
 - One front photo cannot show the sides: ears, side hair and the depth of the nose are estimated.
-- Shadows in the photo stay on the face. Soft front light avoids this.
+- The face is modelled evenly on both sides; moles, scars and small differences between left and right are left out.
 - Landmark reading uses Apple's Vision, so it needs macOS. Elsewhere, produce `face-scan.json` with another
   landmark detector: `size`, `photo` and `marks`, with point order as in `scripts/face_marks.swift`
   (`_r` = the person's right side). This route is untested.

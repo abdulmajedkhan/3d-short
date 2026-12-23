@@ -1,5 +1,6 @@
-"""A head whose front IS the photo: outline, eyes, beard, ears and hair come from the picture; formulas only add depth.
-Used instead of RealHead when a character has a face scan."""
+"""Heads measured from a photo.
+PhotoHead (face style "photo"): the picture itself is laid on the front.
+It also reads the outline and the hair direction, which designhead.py uses for the 3D look."""
 import math
 import bpy
 import numpy as np
@@ -18,6 +19,9 @@ def box_blur(v, r):
 
 
 class PhotoHead(RealHead):
+    photo_look = deep_mouth = True
+    ear_tone = .82, .67, .67
+
     def to_px(self, p):
         """Level face coordinates (x, z in metres) -> photo pixels."""
         f = self.fit
@@ -113,6 +117,22 @@ class PhotoHead(RealHead):
         im.pixels.foreach_set(np.dstack([np.clip(out, 0, 1), np.ones((H, W))]).astype(np.float32).ravel())
         im.pack()
 
+    def hair_zone(self, x, z):
+        """Where dark in the photo means head hair: above the brows, and lower down at the temples."""
+        return np.maximum(step(.030, .045, z), step(.066, .071, np.abs(x)) * step(-.004, .010, z))
+
+    def seam_faces(self, A, Z, F):
+        """The strip between the lips that stretches when the jaw drops: it turns clear and shows the mouth behind it."""
+        s = (np.abs(self.lz) < .0010) & (self.q < 1.0) & (np.abs(A) < .7)
+        self.seam, self.open = s.ravel()[F].any(1).astype(np.int32), False
+
+    def clear(self):
+        m = bpy.data.materials.new('open')
+        m.use_nodes = True
+        nt = m.node_tree
+        nt.links.new(nt.nodes.new('ShaderNodeBsdfTransparent').outputs[0], nt.nodes['Material Output'].inputs[0])
+        return m
+
     def pic_uv(self, p):
         x0, x1, z0, z1 = self.BOX
         return np.stack([(p[:, 0] - x0) / (x1 - x0), (p[:, 1] - z0) / (z1 - z0)], -1)
@@ -139,19 +159,24 @@ class PhotoHead(RealHead):
     def skin(self):
         f = self.f
         self.read_photo()
-        self.make_picture()
+        if self.photo_look:
+            self.make_picture()
         na = 900
         z = np.linspace(self.zz[0], self.zz[-1], 640)  # even rows: uneven ones show as lines across the face
         u = np.linspace(-1, 1, na, endpoint=False)
         a = np.pi * (u * .45 + .55 * np.sign(u) * np.abs(u) ** 2.2)
         A, Z = np.meshgrid(a, z)
+        # rows of points run along the lips, so the mouth opens with a clean edge
+        mz = f['mouth']
+        x0 = np.abs(self.surf(a, np.full(na, mz))[:, 0])
+        Z = Z + (self.mouth_line(x0) - mz)[None] * (np.abs(a) < 1.2) * np.exp(-((Z - mz) / .011) ** 2)
         P = self.surf(A, Z)
         lz, q = self.lz, self.q
         shape = Z.shape
         P = P.reshape(-1, 3)
         aa, zz = np.abs(A.ravel()), Z.ravel()
         # 1. every feature moves to where it is in the photo
-        w = self.from_px(self.fit.warp(P[:, [0, 2]]) * self.fit.zoom)
+        w = self.from_px(self.fit.warp(P[:, [0, 2]]) * self.fit.zoom) if self.photo_look else P[:, [0, 2]]
         hold = step(.085, .055, zz)[:, None] * step(-.119, -.108, zz)[:, None]
         P[:, [0, 2]] = P[:, [0, 2]] * (1 - hold) + w * hold
         # 2. the skull swells to the outline of the hair
@@ -172,12 +197,14 @@ class PhotoHead(RealHead):
         up = step(-.004, .018, P[:, 2])
         rho = r / rs
         grow = 1 + (np.clip(ro / rs, .97, 1.35) - 1) * step(.55, 1.0, rho) * up
+        covered = np.maximum(self.look(P[:, [0, 2]], box_blur(self.hairness, 5)) * self.hair_zone(P[:, 0], P[:, 2]), step(-.02, .005, P[:, 1]))
+        grow = 1 + (grow - 1) * covered  # bare temples keep the shape of the skull
         c = self.centre
         P[:, 0] = c[0] + (P[:, 0] - c[0]) * grow
         P[:, 2] = c[1] + (P[:, 2] - c[1]) * grow
         # 3. hair has thickness towards the front and back as well
         front = P[:, 1] < .0
-        hair = self.look(P[:, [0, 2]], box_blur(self.hairness * 1., 6)) * step(.030, .045, P[:, 2]) * front
+        hair = self.look(P[:, [0, 2]], box_blur(self.hairness * 1., 6)) * self.hair_zone(P[:, 0], P[:, 2]) * front
         self.hair_front = hair
         puff = hair * (.004 + .016 * step(.050, .085, P[:, 2]) * step(.128, .09, P[:, 2]))
         P[:, 1] -= puff
@@ -191,6 +218,9 @@ class PhotoHead(RealHead):
         me = bpy.data.meshes.new('skin')
         me.from_pydata(P, [], F)
         me.polygons.foreach_set('use_smooth', np.ones(len(F), bool))
+        self.seam_faces(A, Z, F)
+        if not self.photo_look:
+            return self.finish(me, P, A, Z)
         # photo coordinates; past the edge of the face the picture is held, not stretched off it
         half = np.zeros((shape[0], 2))
         X = P[:, 0].reshape(shape)
@@ -218,16 +248,9 @@ class PhotoHead(RealHead):
         at = me.color_attributes.new('col', 'FLOAT_COLOR', 'POINT')
         at.data.foreach_set('color', np.c_[np.clip(col, 0, 1), w].astype(np.float32).ravel())
         self.skin_mat = self.photo_material()
-        inside_m = bpy.data.materials.new('open')
-        inside_m.use_nodes = True
-        nt = inside_m.node_tree
-        nt.links.new(nt.nodes.new('ShaderNodeBsdfTransparent').outputs[0], nt.nodes['Material Output'].inputs[0])
+        inside_m = self.clear()
         self.obj = link(me, self.parent, self.skin_mat)
         me.materials.append(inside_m)
-        # the strip between the lips that stretches when the jaw drops: it turns clear and shows the mouth behind it
-        seam = (np.abs(lz) < .0010) & (q < 1.0) & (np.abs(A) < .7)
-        self.seam = seam.ravel()[F].any(1).astype(np.int32)
-        self.open = False
         flat = np.stack([self.surf(A, Z)[..., 0].ravel(), P[:, 1], zz], -1)  # expressions use the plain coordinates
         self.parts.append((me.vertices, 'co', me, P, flat, False))
         me.update()
@@ -310,7 +333,7 @@ class PhotoHead(RealHead):
         lobe = .0022 * G(V, -.80, .20)
         H = helix + anti + bowl + tragus + lobe - .004 * step(.95, 1, r)
         F = [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(k - 1) for i in range(n)]
-        skin = lin(self.f['skin']) * [.82, .67, .67]
+        skin = lin(self.f['skin']) * self.ear_tone
         shade = 1 - .55 * step(0, -.008, H) - .22 * G(r, .74, .07) * step(-1, 0, ang)
         zs = np.arange(-.075, .020, .001)
         xs = np.arange(.055, .115, .0005)
@@ -403,7 +426,7 @@ class PhotoHead(RealHead):
         t = np.linspace(0, 1, k)[None]
         y = np.minimum.accumulate(np.minimum(y, y[:, :1] + .012), 1) * .0 + y - np.sin(np.pi * np.clip(t * .8, 0, 1)) * lift * r.uniform(.3, 1, (len(q), 1)) + .0003 * (t == 0)
         # no strand may jump over an edge
-        ok = np.abs(np.diff(y, axis=1)).max(1) < length[0] * 1.1
+        ok = np.abs(np.diff(y, axis=1)).max(1) < length[ok] / (k - 1) * 2.2
         return np.stack([q[..., 0], y, q[..., 1]], -1)[ok]
 
     def brows(self):
@@ -481,9 +504,11 @@ class PhotoHead(RealHead):
         # no strand may take the colour of bare forehead
         P = P[self.look(P[..., [0, 2]].reshape(-1, 2), self.hairness).reshape(P.shape[:2]).min(1) > .75]
         self.coloured(P, .00011, seen=np.ones(len(P)))
-        # sides and back
+        self.sides()
+
+    def sides(self, y0=-.045, y1=-.015):
         aa, a, zz = self.grid
-        m = self.scalp_mask(aa, zz) * step(-.045, -.015, self.P[:, 1])
+        m = self.scalp_mask(aa, zz) * step(y0, y1, self.P[:, 1])
         s = lambda p: np.sign(p[:, 0])
         burn = lambda p: step(.018, .004, p[:, 1]) * step(.034, .012, p[:, 2])  # sideburns: short and straight down
 

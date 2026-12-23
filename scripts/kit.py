@@ -262,7 +262,10 @@ class Character:
             seat.scale = (1.0,) * 3
             look = {k: c[k] for k in ('skin', 'hair', 'lips') if k in spec.get('colors', {})}
             if spec.get('face', {}).get('scan'):
-                from photohead import PhotoHead as RealHead
+                if spec['face'].get('style', 'design') == 'photo':
+                    from photohead import PhotoHead as RealHead
+                else:
+                    from designhead import DesignHead as RealHead
             self.real = RealHead(seat, {**look, **spec.get('face', {})})
             c['skin'] = self.real.f['skin']  # hands and neck match the face
             skin = mat(c['skin'], .5)
@@ -436,8 +439,10 @@ class Character:
             rx, ry, y = (curve([(q[0], q[i]) for q in ((-.05, .172, .128, 0), (.03, .176, .132, 0), (.18, .168, .125, -.004), (.34, .192, .13, -.004), (.43, .182, .115, 0), (.485, .12, .088, .005), (.51, .055, .05, .005))], z) for i in (1, 2, 3))
             return Vector((x, (y - ry * math.sqrt(max(0, 1 - (x / rx) ** 2))) * deep - out, z))
         if style == 'tee' and self.body:
-            v = [self.body.round_neck(t * 10, k / 6) for k in range(7) for t in range(36)]
-            add(mesh(v, [(j * 36 + i, j * 36 + (i + 1) % 36, (j + 1) * 36 + (i + 1) % 36, (j + 1) * 36 + i) for j in range(6) for i in range(36)]), self.spine, m=skin)
+            v = [self.body.round_neck(t * 5, k / 8) for k in range(9) for t in range(72)]
+            v += [Vector((p.x * .80, p.y * .80, p.z + .012)) for p in v[-72:]]  # last row goes into the neck
+            self.body.bare_neck(skin)
+            add(mesh(v, [(j * 72 + i, j * 72 + (i + 1) % 72, (j + 1) * 72 + (i + 1) % 72, (j + 1) * 72 + i) for j in range(9) for i in range(72)], True), self.spine, m=skin)
             sweep([self.body.round_neck(180 + t * 10, 0) for t in range(37)], [(.0075, .0055)] * 37, m, self.spine)
             return
         if style == 'tee':
@@ -470,12 +475,13 @@ class Character:
                 low = ((0, .083, .514), (.056, .069, .510), (.083, .008, .500), (.077, -.054, .478), (.050, -.106, .438))
                 n = 17
                 v = []
-                for row in (top, low):
+                stand = [(x * .93, y * .93, z - q) for (x, y, z), q in zip(top, (.05, .05, .045, .02, .001))]  # inner band, closes the gap to the neck
+                for row in (stand, top, low):
                     line = [Vector(curve([(j, q[c]) for j, q in enumerate(row)], i / 4) for c in range(3)) for i in range(n)]
                     for _ in range(4):  # round the corners
                         line = [line[0], *((a + b * 2 + c) / 4 for a, b, c in zip(line, line[1:], line[2:])), line[-1]]
                     v += [Vector((s * q.x, q.y, q.z)) for q in line]
-            f = [(i, i + 1, i + n + 1, i + n) for i in range(n - 1)]
+            f = [(j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i) for j in range(len(v) // n - 1) for i in range(n - 1)]
             o = add(mesh(v, f, True), self.spine, m=m)
             t = o.modifiers.new('t', 'SOLIDIFY')
             t.thickness = .004 if self.body else .007

@@ -247,7 +247,7 @@ class RealBody:
             # keep the plane local to the sleeve: it lies outside the torso in the rest pose
             cut.append((M @ Vector((0, 0, -FORE + .012 if long else -.085)), M.to_3x3() @ Vector((0, 0, -1))))
         o, co = self.surface(parts, .0075, 14, m, cut)
-        me = o.data
+        me = self.shirt_mesh = o.data
         self.tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
         W = {'spine': np.ones(len(co))}
         for side in ('l', 'r'):
@@ -284,13 +284,26 @@ class RealBody:
         hit = self.tree.ray_cast(M @ Vector((x, -1, z)), Vector((0, 1, 0)))[0]
         return M.inverted() @ hit + Vector((0, -out, 0)) if hit else Vector((x, -.05, z))
 
+    def bare_neck(self, skin):
+        """Cloth hidden inside a round neck takes the skin colour, so it can never show through."""
+        me = self.shirt_mesh
+        me.materials.append(skin)
+        c = np.empty(len(me.polygons) * 3)
+        me.polygons.foreach_get('center', c)
+        q = self.local(c.reshape(-1, 3), 'spine')
+        a = np.arctan2(q[:, 0], .008 - q[:, 1])
+        me.polygons.foreach_set('material_index', (q[:, 2] > .462 - .026 * np.cos(a) + .006).astype(int))
+
     def round_neck(self, t, k):
         """Point on the shirt around the neck: t = degrees from the front, k = 0 at the collar, 1 at the neck."""
         M, a = self.at['spine'], math.radians(t)
-        z = (.462 - .026 * math.cos(a)) * (1 - k) + .494 * k
+        z = (.462 - .026 * math.cos(a)) * (1 - k) + .500 * k
         d = Vector((math.sin(a), -math.cos(a), 0))
-        hit = self.tree.ray_cast(M @ (Vector((0, .008, z)) + d * .5), -d)[0]
-        return M.inverted() @ hit + d * .0025
+        hit = None
+        while hit is None:  # above the rim of the shirt: go down to it
+            hit = self.tree.ray_cast(M @ (Vector((0, .008, z)) + d * .5), -d)[0]
+            z -= .0015
+        return M.inverted() @ hit + d * (.0025 + .0035 * k * k)
 
     def trousers(self, m):
         from_hip = self.p.THIGH
