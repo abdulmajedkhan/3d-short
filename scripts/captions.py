@@ -26,7 +26,7 @@ def emission(name, rgba):
 
 def text(mat, outline, z):
     c = bpy.data.curves.new('t', 'FONT')
-    c.font, c.size, c.offset = font or c.font, .5, outline
+    c.font, c.size, c.offset = font or c.font, .58, outline
     c.align_x = c.align_y = 'CENTER'
     c.materials.append(mat)
     o = bpy.data.objects.new('t', c)
@@ -35,7 +35,8 @@ def text(mat, outline, z):
     return o
 
 
-layers = [text(emission('black', (0, 0, 0, 1)), .035, 0), text(emission('white', (1, 1, 1, 1)), 0, .05)]
+white, yellow = emission('white', (1, 1, 1, 1)), emission('yellow', (1, .72, .02, 1))
+layers = [text(emission('black', (0, 0, 0, 1)), .042, 0), text(white, 0, .05)]
 cam = bpy.data.cameras.new('c')
 cam.type, cam.ortho_scale = 'ORTHO', 10.667
 co = bpy.data.objects.new('c', cam)
@@ -51,11 +52,13 @@ S.view_settings.view_transform = 'Standard'
 S.eevee.taa_render_samples = 8
 
 for i, cue in enumerate([{'text': ''}] + json.load(open(cues_path))):  # 0000.png is blank
+    loud = any(len(w) > 2 and w.isupper() for w in cue['text'].split())  # a word in CAPITALS makes its caption big and yellow
+    layers[1].data.materials[0] = yellow if loud else white
     for o in layers:
         o.data.body = cue['text']
         o.scale = (1, 1, 1)
     bpy.context.view_layer.update()
-    k = min(1, 5.2 / max(layers[0].dimensions.x, .01))
+    k = min(1.3 if loud else 1, 5.2 / max(layers[0].dimensions.x, .01))
     for o in layers:
         o.scale = (k, k, k)
     r.filepath = f'{out}/{i:04d}.png'

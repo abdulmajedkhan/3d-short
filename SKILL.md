@@ -98,12 +98,22 @@ recording. `say -o voice.aiff` is good enough for timing tests only.
 Credits: finish the whole video with the free voice first. Then tell the user the character count and cost, get a
 yes, and generate the voice once, in one take. Never generate it again without asking.
 
+For an excited voice: model `eleven_v4`, an energetic social media voice, direction tags such as `[excited]`, `[amazed]`,
+`[relieved]` at the start of a line, capitals on the word to stress. Tags count as characters. With the ElevenLabs CLI,
+`elevenlabs text-to-speech convert_with_timestamps ... --dry-run` checks the request for free; the real call returns
+the audio and the time of every letter in one go. Save that answer to a file, build `words.json` from it, then set
+each shot's `seconds` from the line starts. The CLI and the connector can be two different accounts: check the
+credits of both (`elevenlabs user subscription get`). A real voice may be faster than the test voice, so time the
+final shots only after it exists.
+
 ## 6. Assemble
 Project folder:
 
     clips/        one mp4 per shot
     voice.mp3     (or .wav / .aiff / .m4a)
-    script.txt    the exact spoken words; captions use them, whisper only gives the timing
+    script.txt    the exact spoken words; captions use them, whisper only gives the timing.
+                  A word in CAPITALS makes its caption big and yellow: use it for 2-4 key words
+    words.json    optional [[word, start, end], ...]: exact timings, used instead of whisper
     music.wav     optional, ducked under the voice
     sfx.wav       optional, full-length effects track
     shots.txt     one line per shot: <file> <start-in-clip> <seconds>

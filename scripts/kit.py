@@ -96,6 +96,31 @@ def xray_mat(color='#27B4FF'):
     return _mats[key]
 
 
+def smoke_mat(color):
+    key = ('smoke', color)
+    if key not in _mats:
+        m = bpy.data.materials.new('smoke')
+        m.use_nodes = True
+        nt = m.node_tree
+        N, L = nt.nodes.new, nt.links.new
+        skin, out = nt.nodes['Principled BSDF'], nt.nodes['Material Output']
+        skin.inputs['Base Color'].default_value, skin.inputs['Roughness'].default_value = rgba(color), 1
+        edge, amount, clear, mix = N('ShaderNodeLayerWeight'), N('ShaderNodeMapRange'), N('ShaderNodeBsdfTransparent'), N('ShaderNodeMixShader')
+        edge.inputs['Blend'].default_value = .5
+        amount.interpolation_type = 'SMOOTHSTEP'  # solid in the middle, nothing at the edge
+        amount.inputs['From Min'].default_value, amount.inputs['From Max'].default_value = .1, .85
+        amount.inputs['To Min'].default_value, amount.inputs['To Max'].default_value = .3, 0
+        L(edge.outputs['Facing'], amount.inputs['Value'])
+        L(amount.outputs[0], mix.inputs[0])
+        L(clear.outputs[0], mix.inputs[1])
+        L(skin.outputs[0], mix.inputs[2])
+        L(mix.outputs[0], out.inputs[0])
+        m.surface_render_method = 'BLENDED'
+        m.use_backface_culling = True
+        _mats[key] = m
+    return _mats[key]
+
+
 # ---------------------------------------------------------------- shapes
 def add(data, parent=None, at=(0, 0, 0), turn=(0, 0, 0), m=None, size=(1, 1, 1)):
     o = bpy.data.objects.new('o', data)
@@ -680,7 +705,9 @@ class Prop:
             for _ in range(90):
                 d = Vector((rnd.gauss(0, 1), rnd.gauss(0, 1), abs(rnd.gauss(0, 1)) + .15)).normalized() * rnd.uniform(.35, 1)
                 c = rnd.choice(cols)
-                self.parts.append((ball(1, mat(c, .8, 0 if c == '#5B5350' else spec.get('glow', 1.4)), r), d, rnd.uniform(.1, .24)))
+                self.parts.append((ball(1, smoke_mat(c) if spec.get('soft') else mat(c, .8, 0 if c == '#5B5350' else spec.get('glow', 1.4)), r), d, rnd.uniform(.1, .24) * (2.2 if spec.get('soft') else 1)))
+            for o, _, _ in self.parts if spec.get('soft') else ():
+                o.visible_shadow = False
         elif k == 'elevator':
             self.elevator(spec, r)
         elif k == 'shaft':  # 'at' is the bottom; slide it up past a still elevator to make the elevator fall
@@ -745,6 +772,11 @@ class Prop:
         for h in (.95, 1.95):
             box((2 * w, .1, .04), trim, r, (0, y / 2, h))
         box((x * .9, .04, .05), trim, r, (0, y / 2 - .08, .85))
+        if not see and not dent:  # floor tiles
+            for i in range(5):
+                for j in range(4):
+                    if (i + j) % 2:
+                        box((x / 5, y / 4, .008), mat('#6B7885', .35), r, (-x / 2 + (i + .5) * x / 5, -y / 2 + (j + .5) * y / 4, .003), bevel=0)
         if not see:
             box((x * .6, y * .5, .03), mat('#FFF6DC', .3, 2.2), r, (0, 0, z - .015))
             box((.02, .2, .5), trim, r, (x / 2 - .04, -.4, 1.3))
@@ -967,6 +999,7 @@ r.image_settings.file_format = 'PNG'
 r.image_settings.compression = 5
 S.view_settings.view_transform = 'Standard'
 S.eevee.taa_render_samples = int(SAMPLES)
+S.eevee.use_raytracing = story.get('quality') == 'high'  # soft bounce light and reflections
 os.makedirs(OUT, exist_ok=True)
 if FRAMES == 'all':
     frames = [(i, i / FPS) for i in range(round(shot['seconds'] * FPS))]

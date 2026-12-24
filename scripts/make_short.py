@@ -42,14 +42,19 @@ def use_script(heard, script):
     return out
 
 
-def make_cues(voice, build, script=None):
-    """Group whisper's word timings into captions of 1-3 words."""
+def listen(voice, build):
     ff('-i', voice, '-ar', 16000, '-ac', 1, f'{build}/voice16k.wav')
     run('whisper-cli', '-m', MODEL, '-f', f'{build}/voice16k.wav', '-l', 'auto', '-ml', 1, '-sow', '-oj', '-of', f'{build}/words')
     heard = [(s['text'].strip(), s['offsets']['from'] / 1000, s['offsets']['to'] / 1000) for s in json.load(open(f'{build}/words.json'))['transcription']]
-    heard = [h for h in heard if h[0] and h[0][0] not in '[(']
+    return [h for h in heard if h[0] and h[0][0] not in '[(']
+
+
+def make_cues(voice, build, script=None):
+    """Group word timings into captions of 1-3 words. words.json in the project ([[word, start, end], ...]) wins over whisper."""
+    exact = os.path.join(os.path.dirname(build), 'words.json')
+    heard = json.load(open(exact)) if os.path.exists(exact) else listen(voice, build)
     cues = []
-    for w, a, b in use_script(heard, script) if script else heard:
+    for w, a, b in use_script(heard, script) if script and not os.path.exists(exact) else heard:
         c = cues[-1] if cues else None
         if (c and len(c['text'].split()) < 3 and len(c['text']) + len(w) < 18
                 and c['text'][-1] not in '.,?!:;' and a - c['end'] < .35):

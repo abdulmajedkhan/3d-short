@@ -17,6 +17,9 @@ Characters face the camera; `turn: 90` faces them right, `-90` left.
 }
 ```
 
+`"quality": "high"` at the top of the story, next to `shots`, adds bounce light and reflections. It costs almost no extra time
+in the elevator scenes, so use it for the final video.
+
 **Sets:** `studio` (plain blue, for x-rays), `street`, `field`, `space`, `shaft` (inside a building; add the `shaft` prop for walls)
 
 ## Keys
@@ -73,7 +76,7 @@ Making one from a photo: [docs/avatar.md](../docs/avatar.md).
 | `ring` | pulsing impact mark, always faces the camera: `size`, `color` |
 | `arrow` | points down at `at`: `color`, `scale` |
 | `text` | floating 3D text: `text`, `size`, `color`. `{}` in the text becomes a counter: `"text": "{} MPH"`, keys with `value` |
-| `burst` | explosion or splash: `size`, `color`, keys with `progress` 0 to 1. For dust use a grey `color` and `glow: 0` |
+| `burst` | explosion or splash: `size`, `color`, keys with `progress` 0 to 1. For dust or smoke use a grey `color` and `soft: true` |
 | `elevator` | cabin with a back window, open at the front: `color`, `trim`, `light`, `xray`, `dent` (0.1 = crumpled), `cable`: snapped (default) or whole. `front: "doors"` adds doors, keys with `doors` 0 to 1. Keys with `brakes` 0 to 1 close the brake shoes |
 | `shaft` | elevator shaft with rails, lights and floor numbers: `floors`, `color`. `at` is the bottom floor |
 | `sparks` | stream of sparks: `color`, keys with `progress` 0 to 1 |
